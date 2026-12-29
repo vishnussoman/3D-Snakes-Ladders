@@ -34,7 +34,7 @@ export function PodiumOverlay({ podium, onPlayAgain, onMainMenu }: PodiumOverlay
       </div>
 
       {/* Bottom panel keeping the center 3D podium pedestals & characters clear */}
-      <div className="pointer-events-auto mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-2xl border border-white/15 bg-[#0c1d17]/90 p-3.5 shadow-2xl sm:p-4">
+      <div className="pointer-events-auto mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-2xl border border-[#ffe0a3]/26 bg-[#08171b]/68 p-3.5 shadow-2xl sm:p-4">
         <div className="grid gap-3 md:grid-cols-2">
           {/* Standings */}
           <div className="flex flex-col gap-1.5">

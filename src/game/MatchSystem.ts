@@ -41,59 +41,83 @@ export interface PhaseLightingPreset {
   rimIntensity: number;
   crownLightIntensity: number;
   canopyLightIntensity: number;
+  godRayColor: THREE.Color;
+  godRayOpacity: number;
+  nightFactor: number;
+  particleColorA: THREE.Color;
+  particleColorB: THREE.Color;
+  particleOpacity: number;
 }
 
 export const PHASE_PRESETS: Record<MatchPhase, PhaseLightingPreset> = {
   dawn: {
-    topColor: new THREE.Color(0x2a6978),
-    midColor: new THREE.Color(0x6ea89c),
-    horizonColor: new THREE.Color(0xcde2c3),
-    fogColor: new THREE.Color(0xaecbb8),
-    fogDensity: 0.008,
-    sunColor: new THREE.Color(0xffe7b8),
-    sunIntensity: 2.05,
-    sunPos: new THREE.Vector3(34, 62, 26),
-    hemiSky: new THREE.Color(0xc2e6ec),
-    hemiGround: new THREE.Color(0x3b4d32),
-    hemiIntensity: 0.92,
-    rimColor: new THREE.Color(0x7be0d6),
-    rimIntensity: 0.72,
-    crownLightIntensity: 42,
-    canopyLightIntensity: 24,
+    topColor: new THREE.Color(0x0d2b36),      // deep emerald/teal zenith shadow
+    midColor: new THREE.Color(0x1f5c52),      // rich teal-emerald mid sky
+    horizonColor: new THREE.Color(0xffbe76),  // warm amber Golden Hour horizon
+    fogColor: new THREE.Color(0x183c42),      // atmospheric deep teal mist
+    fogDensity: 0.0082,
+    sunColor: new THREE.Color(0xffbe76),      // low-angle warm amber sunlight
+    sunIntensity: 2.85,
+    sunPos: new THREE.Vector3(48, 26, 22),    // low-angle dramatic long shadows
+    hemiSky: new THREE.Color(0xffd394),       // warm golden sky bounce
+    hemiGround: new THREE.Color(0x0d2b36),    // deep teal ground shadow bounce
+    hemiIntensity: 1.08,
+    rimColor: new THREE.Color(0x00f5d4),      // crisp cyan rim separation
+    rimIntensity: 0.92,
+    crownLightIntensity: 68,
+    canopyLightIntensity: 38,
+    godRayColor: new THREE.Color(0xffbe76),
+    godRayOpacity: 0.19,
+    nightFactor: 0.0,
+    particleColorA: new THREE.Color(0xffbe76), // warm drifting fireflies / pollen
+    particleColorB: new THREE.Color(0xffe6a3), // sunlit golden motes
+    particleOpacity: 0.9,
   },
   twilight: {
-    topColor: new THREE.Color(0x3a2559),
-    midColor: new THREE.Color(0xb85b4c),
-    horizonColor: new THREE.Color(0xf5a264),
-    fogColor: new THREE.Color(0xba7a62),
-    fogDensity: 0.0098,
-    sunColor: new THREE.Color(0xff9c54),
-    sunIntensity: 1.85,
+    topColor: new THREE.Color(0x1c1438),
+    midColor: new THREE.Color(0x6e285c),
+    horizonColor: new THREE.Color(0xffb703),
+    fogColor: new THREE.Color(0x4a2946), // dusk violet-amber haze
+    fogDensity: 0.0108,
+    sunColor: new THREE.Color(0xffb703),
+    sunIntensity: 2.05,
     sunPos: new THREE.Vector3(-42, 28, -28),
-    hemiSky: new THREE.Color(0xf2a679),
-    hemiGround: new THREE.Color(0x3a2936),
-    hemiIntensity: 0.78,
-    rimColor: new THREE.Color(0xc28cff),
-    rimIntensity: 0.95,
-    crownLightIntensity: 58,
-    canopyLightIntensity: 38,
+    hemiSky: new THREE.Color(0xffb703),
+    hemiGround: new THREE.Color(0x0f2429),
+    hemiIntensity: 0.86,
+    rimColor: new THREE.Color(0xb5179e), // mystic violet rim
+    rimIntensity: 1.18,
+    crownLightIntensity: 78,
+    canopyLightIntensity: 52,
+    godRayColor: new THREE.Color(0xffb703),
+    godRayOpacity: 0.13,
+    nightFactor: 0.48,
+    particleColorA: new THREE.Color(0xffb703), // warm amber fireflies
+    particleColorB: new THREE.Color(0x00f5d4), // cyan sparks
+    particleOpacity: 0.94,
   },
   moonlit: {
-    topColor: new THREE.Color(0x071226),
-    midColor: new THREE.Color(0x13384d),
-    horizonColor: new THREE.Color(0x1e5261),
-    fogColor: new THREE.Color(0x102736),
-    fogDensity: 0.0105,
-    sunColor: new THREE.Color(0x9be2ff),
-    sunIntensity: 1.12,
+    topColor: new THREE.Color(0x061018),
+    midColor: new THREE.Color(0x0f2429),
+    horizonColor: new THREE.Color(0x1f5c4d),
+    fogColor: new THREE.Color(0x0b1f29), // deep bioluminescent shadow mist
+    fogDensity: 0.0114,
+    sunColor: new THREE.Color(0x9ff5eb),
+    sunIntensity: 1.38,
     sunPos: new THREE.Vector3(24, 58, -34),
-    hemiSky: new THREE.Color(0x4696b8),
-    hemiGround: new THREE.Color(0x14262b),
-    hemiIntensity: 0.65,
-    rimColor: new THREE.Color(0x4df2c5),
-    rimIntensity: 1.35,
-    crownLightIntensity: 95,
-    canopyLightIntensity: 68,
+    hemiSky: new THREE.Color(0x00f5d4),
+    hemiGround: new THREE.Color(0x0f2429),
+    hemiIntensity: 0.78,
+    rimColor: new THREE.Color(0x00f5d4),
+    rimIntensity: 1.58,
+    crownLightIntensity: 118,
+    canopyLightIntensity: 84,
+    godRayColor: new THREE.Color(0x00f5d4),
+    godRayOpacity: 0.095,
+    nightFactor: 1.0,
+    particleColorA: new THREE.Color(0x00f5d4), // Ori cyan wisps
+    particleColorB: new THREE.Color(0xffb703), // golden embers
+    particleOpacity: 0.98,
   },
 };
 

@@ -1,4 +1,5 @@
 import { Crown, Eye, Gift } from 'lucide-react';
+import { useRef } from 'react';
 import type {
   FloatingPopup,
   NameplateInfo,
@@ -28,6 +29,9 @@ export function GiftOverlay({
   onQuickOpen,
   onInspectChange,
 }: GiftOverlayProps) {
+  const inspectTouchId = useRef<number | null>(null);
+  const lastTouchOpenAt = useRef<number>(0);
+
   const tellHint =
     nearbyGift?.revealedOutcome === 'ladder'
       ? { text: 'Rising Breeze', color: 'text-[#5cf2ff]' }
@@ -55,7 +59,7 @@ export function GiftOverlay({
         {nameplates.map((np) => (
           <div
             key={np.id}
-            className="absolute left-0 top-0 flex items-center gap-1 rounded-md border border-white/15 bg-[#0a1813]/82 px-1.5 py-0.5 text-[10px] font-semibold text-[#eef7f1] whitespace-nowrap will-change-transform"
+            className="absolute left-0 top-0 flex items-center gap-1 rounded-md border border-[#00f5d4]/22 bg-[#08171b]/66 px-1.5 py-0.5 text-[10px] font-semibold text-[#eef7f1] whitespace-nowrap will-change-transform"
             style={{
               transform: `translate3d(${np.screenX}px, ${np.screenY}px, 0) translate(-50%, -100%)`,
               opacity: np.opacity,
@@ -151,29 +155,74 @@ export function GiftOverlay({
               {/* Quick Accept Button */}
               <button
                 type="button"
-                onClick={onQuickOpen}
-                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-[#ffd966]/45 bg-[#ffd966]/18 px-3 text-xs font-semibold text-[#fff1be] transition-colors hover:bg-[#ffd966]/28 whitespace-nowrap"
+                onContextMenu={(e) => e.preventDefault()}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  lastTouchOpenAt.current = Date.now();
+                  onQuickOpen();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (Date.now() - lastTouchOpenAt.current < 400) return;
+                  onQuickOpen();
+                }}
+                className="flex h-10 touch-none select-none cursor-pointer items-center gap-1.5 rounded-lg border border-[#ffd966]/45 bg-[#ffd966]/18 px-3 text-xs font-semibold text-[#fff1be] transition-colors hover:bg-[#ffd966]/28 whitespace-nowrap"
               >
                 <Gift className="h-3.5 w-3.5 text-[#ffd966]" />
                 <span>Open</span>
-                <span className="font-mono text-[10px] text-[#ffd966]/85">[E]</span>
+                {!showTouchControls && (
+                  <span className="font-mono text-[10px] text-[#ffd966]/85">[E]</span>
+                )}
               </button>
 
-              {/* Inspect Hold Button with Circular SVG Progress Ring */}
+              {/* Inspect Hold Button with Circular SVG Progress Ring (multi-touch safe) */}
               <button
                 type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  if (inspectTouchId.current !== null) return;
+                  const t = e.changedTouches[0];
+                  if (!t) return;
+                  inspectTouchId.current = t.identifier;
+                  onInspectChange(true);
+                }}
+                onTouchEnd={(e) => {
+                  e.stopPropagation();
+                  if (inspectTouchId.current === null) return;
+                  for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === inspectTouchId.current) {
+                      inspectTouchId.current = null;
+                      onInspectChange(false);
+                      break;
+                    }
+                  }
+                }}
+                onTouchCancel={(e) => {
+                  e.stopPropagation();
+                  inspectTouchId.current = null;
+                  onInspectChange(false);
+                }}
                 onPointerDown={(e) => {
+                  if (e.pointerType !== 'mouse') return;
                   e.stopPropagation();
                   (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);
                   onInspectChange(true);
                 }}
                 onPointerUp={(e) => {
+                  if (e.pointerType !== 'mouse') return;
                   e.stopPropagation();
                   onInspectChange(false);
                 }}
-                onPointerCancel={() => onInspectChange(false)}
-                onPointerLeave={() => onInspectChange(false)}
-                className="relative flex h-10 touch-none cursor-pointer items-center gap-2 rounded-lg border border-[#5ceeff]/35 bg-[#123034]/85 pl-1.5 pr-3 text-xs font-semibold text-[#d2f9ff] transition-colors hover:bg-[#194046] whitespace-nowrap"
+                onPointerCancel={(e) => {
+                  if (e.pointerType !== 'mouse') return;
+                  onInspectChange(false);
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType !== 'mouse') return;
+                  onInspectChange(false);
+                }}
+                className="relative flex h-10 touch-none select-none cursor-pointer items-center gap-2 rounded-lg border border-[#5ceeff]/35 bg-[#123034]/85 pl-1.5 pr-3 text-xs font-semibold text-[#d2f9ff] transition-colors hover:bg-[#194046] whitespace-nowrap"
               >
                 <span className="relative flex h-8 w-8 items-center justify-center">
                   <svg className="h-8 w-8 -rotate-90" viewBox="0 0 40 40" aria-hidden="true">
@@ -200,7 +249,9 @@ export function GiftOverlay({
                   <Eye className="absolute h-3.5 w-3.5 text-[#88f2ff]" />
                 </span>
                 <span>Inspect</span>
-                <span className="font-mono text-[10px] text-[#88f2ff]/85">[F]</span>
+                {!showTouchControls && (
+                  <span className="font-mono text-[10px] text-[#88f2ff]/85">[F]</span>
+                )}
               </button>
             </div>
           </div>

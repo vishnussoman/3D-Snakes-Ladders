@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SoundEngine } from './Audio';
 import {
   buildArenaData,
@@ -30,6 +33,15 @@ import {
   type ExplorerRig,
 } from './geometryBuilders';
 import {
+  buildBranchVineRopes,
+  buildEnhancedFernGeometry,
+  buildFallenLogGeometry,
+  buildGrassTuftGeometry,
+  buildHangingMossCurtains,
+  buildHangingVinesMesh,
+  buildOrganicTreeGeometries,
+} from './forestProps';
+import {
   createAmbushSerpent,
   createCollectibleOrbMesh,
   createGiftMesh,
@@ -57,6 +69,7 @@ import type {
   GiftKind,
   GiftOutcome,
   GiftSpawn,
+  GraphicsQuality,
   HudSnapshot,
   LeaderboardEntry,
   MatchDurationMode,
@@ -109,6 +122,13 @@ function detectSoftwareGl(): boolean {
   } catch {
     return false;
   }
+}
+
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const hasTouch = navigator.maxTouchPoints > 0;
+  return coarse || hasTouch || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 }
 
 interface BurstParticle {
@@ -307,8 +327,13 @@ export class GameEngine {
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
   private readonly onContextLost?: (lost: boolean) => void;
   private readonly isSoftwareGl: boolean;
+  private readonly isMobile: boolean;
+  private quality: GraphicsQuality = 'high';
+  private envRT: THREE.WebGLRenderTarget | null = null;
 
   private readonly renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly arena: ArenaData;
@@ -324,21 +349,48 @@ export class GameEngine {
 
   // Dynamic phase lighting handles
   private skyUniforms!: Record<string, { value: unknown }>;
+  private godRayUniforms!: {
+    uColor: { value: THREE.Color };
+    uOpacity: { value: number };
+    uTime: { value: number };
+  };
   private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
   private crownLight!: THREE.PointLight;
   private canopyLight!: THREE.PointLight;
+  private dappledSpot!: THREE.SpotLight;
+  private dappledTarget!: THREE.Object3D;
   private fog!: THREE.FogExp2;
+
+  // Cinematic camera choreography & game juice state
+  private camSwoopTimer = 0;
+  private readonly camSwoopDuration = 1.4;
+  private readonly swoopStartPos = new THREE.Vector3();
+  private readonly swoopStartLook = new THREE.Vector3();
+  private slowMoTimer = 0;
+  private camShakeAmp = 0;
+  private camShakeZoom = 0;
+  private goldenFlash = 0;
+
+  // Pooled glowing emerald ribbon trail for Spirit Vine launches
+  private readonly trailMax = 28;
+  private readonly trailNodes: { x: number; y: number; z: number; life: number }[] = [];
+  private trailMesh!: THREE.InstancedMesh;
+  private trailEmitAcc = 0;
 
   private readonly extraDisposables: (() => void)[] = [];
   private readonly bounceCaps: { cap: THREE.Group; phase: number; squash: number }[] = [];
   private readonly goldenLanterns: THREE.Mesh[] = [];
+  private readonly giftLights: THREE.PointLight[] = [];
   private ambientPoints!: THREE.Points;
+  private ambientColAttr!: THREE.BufferAttribute;
   private ambientBaseX!: Float32Array;
   private ambientBaseY!: Float32Array;
   private ambientBaseZ!: Float32Array;
   private ambientSpeed!: Float32Array;
+  private ambientColorCurA = new THREE.Color(0xffe0a3);
+  private ambientColorCurB = new THREE.Color(0x88c963);
 
   // Colored burst & sensory-tell particle pool
   private readonly burstMax = 180;
@@ -406,14 +458,17 @@ export class GameEngine {
     highRiskOpened: 0,
   };
 
-  // Camera orbit state
+  // Camera orbit state (closer over-the-shoulder adventure framing so giant trees tower overhead)
   private camYaw = 0;
-  private camPitch = -0.06;
-  private camDistance = 10.6;
+  private camPitch = -0.14;
+  private camDistance = 8.4;
+  private camLandingBounce = 0;
+  private camLandingVel = 0;
   private camCurrentPos = new THREE.Vector3();
   private camCurrentLook = new THREE.Vector3();
   private isDragging = false;
   private activePointerId: number | null = null;
+  private activeTouchId: number | null = null;
   private lastPointerX = 0;
   private lastPointerY = 0;
 
@@ -431,52 +486,75 @@ export class GameEngine {
   private prevVirtualOpen = false;
   private pendingOpenTap = false;
 
-  // Loop
+  // Loop, lifecycle & FPS counter
   private frameId = 0;
   private lastTime = 0;
   private hudEmitTimer = 0;
+  private fpsFrames = 0;
+  private fpsElapsed = 0;
+  private currentFps = 60;
+  private isPausedByLifecycle = false;
+  private isContextLost = false;
   private disposed = false;
 
   constructor(
     mountEl: HTMLElement,
     onHudUpdate: (snapshot: HudSnapshot) => void,
     onContextLost?: (lost: boolean) => void,
+    initialQuality: GraphicsQuality = 'high',
   ) {
     this.mountEl = mountEl;
     this.onHudUpdate = onHudUpdate;
     this.onContextLost = onContextLost;
     this.isSoftwareGl = detectSoftwareGl();
+    this.isMobile = detectMobileDevice();
+    this.quality = this.isSoftwareGl ? 'low' : initialQuality;
+
+    const viewW = mountEl.clientWidth || window.innerWidth;
+    const viewH = Math.max(1, mountEl.clientHeight || window.innerHeight);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.quality === 'high';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(mountEl.clientWidth || window.innerWidth, mountEl.clientHeight || window.innerHeight);
+    this.renderer.setSize(viewW, viewH);
 
     this.mountEl.innerHTML = '';
     this.mountEl.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcde2c3);
-    this.fog = new THREE.FogExp2(0xaecbb8, 0.008);
+    this.scene.background = new THREE.Color(PHASE_PRESETS.dawn.fogColor);
+    this.fog = new THREE.FogExp2(PHASE_PRESETS.dawn.fogColor.getHex(), PHASE_PRESETS.dawn.fogDensity);
     this.scene.fog = this.fog;
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
-    this.scene.environment = envTex;
-    roomEnv.dispose();
-    pmrem.dispose();
-    this.extraDisposables.push(() => envTex.dispose());
+    this.bakeEnvironmentMap();
 
-    const aspect = (mountEl.clientWidth || window.innerWidth) / Math.max(1, mountEl.clientHeight || window.innerHeight);
+    const aspect = viewW / viewH;
     this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 340);
+
+    // Post-processing pipeline with subtle cinematic bloom (half-res on mobile; disabled on Low quality)
+    if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(this.getTargetPixelRatio());
+      this.composer.setSize(viewW, viewH);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloomScale = this.isMobile ? 0.5 : 1;
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(viewW * bloomScale)), Math.max(1, Math.floor(viewH * bloomScale))),
+        0.65, // strength
+        0.5,  // radius
+        0.78, // threshold
+      );
+      this.bloomPass.enabled = this.quality === 'high';
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     this.arena = buildArenaData();
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
@@ -519,6 +597,7 @@ export class GameEngine {
 
     this.setupAmbientParticles();
     this.setupBurstParticles();
+    this.setupLadderTrail();
 
     // Spawn 4 lively preview bots right away for the live Menu background
     this.spawnBots(4);
@@ -565,8 +644,9 @@ export class GameEngine {
 
     this.sunLight = new THREE.DirectionalLight(dawn.sunColor.clone(), dawn.sunIntensity);
     this.sunLight.position.copy(dawn.sunPos);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.castShadow = !this.isSoftwareGl && this.quality === 'high';
+    const shadowSize = this.isMobile ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 145;
     const d = 44;
@@ -574,6 +654,7 @@ export class GameEngine {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.radius = this.isMobile ? 2.5 : 3.5;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
@@ -582,13 +663,68 @@ export class GameEngine {
     this.rimLight.position.set(-36, 28, -32);
     this.scene.add(this.rimLight);
 
-    this.crownLight = new THREE.PointLight(0xffd275, dawn.crownLightIntensity, 38, 1.35);
+    this.crownLight = new THREE.PointLight(0xffb703, dawn.crownLightIntensity, 42, 1.32);
     this.crownLight.position.set(0, 27.5, 0);
     this.scene.add(this.crownLight);
 
-    this.canopyLight = new THREE.PointLight(0x4cf0c4, dawn.canopyLightIntensity, 32, 1.45);
+    this.canopyLight = new THREE.PointLight(0x00f5d4, dawn.canopyLightIntensity, 36, 1.42);
     this.canopyLight.position.set(0, 12.2, 0);
     this.scene.add(this.canopyLight);
+
+    // Animated warm dappled sunbeam spotlight drifting slowly across the forest floor
+    this.dappledTarget = new THREE.Object3D();
+    this.dappledTarget.position.set(0, 0, 8);
+    this.scene.add(this.dappledTarget);
+    this.dappledSpot = new THREE.SpotLight(0xffbe76, 85, 68, Math.PI / 5.2, 0.72, 1.25);
+    this.dappledSpot.position.set(16, 36, 12);
+    this.dappledSpot.target = this.dappledTarget;
+    this.dappledSpot.castShadow = false;
+    this.scene.add(this.dappledSpot);
+
+    // Pooled soft point-lights (5 nearest active mystery gifts illuminate nearby grass & bark at 60fps!)
+    for (let i = 0; i < 5; i++) {
+      const gl = new THREE.PointLight(0xffbe76, 0, 10.5, 1.85);
+      gl.castShadow = false;
+      this.scene.add(gl);
+      this.giftLights.push(gl);
+    }
+  }
+
+  private setupLadderTrail(): void {
+    const geo = new THREE.OctahedronGeometry(0.42, 0);
+    geo.scale(0.85, 1.9, 0.85);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x00f5d4,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.trailMesh = new THREE.InstancedMesh(geo, mat, this.trailMax);
+    this.trailMesh.frustumCulled = false;
+    for (let i = 0; i < this.trailMax; i++) {
+      this.trailNodes.push({ x: 0, y: -999, z: 0, life: 0 });
+      _dummy.position.set(0, -999, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.trailMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.trailMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.trailMesh);
+    this.extraDisposables.push(() => {
+      geo.dispose();
+      mat.dispose();
+    });
+  }
+
+  private haptic(pattern: number | number[]): void {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // Ignore on devices/webviews that restrict vibration
+      }
+    }
   }
 
   private buildWorld(): void {
@@ -610,6 +746,7 @@ export class GameEngine {
     this.extraDisposables.push(goldenTree.dispose);
 
     const rays = createGodRays();
+    this.godRayUniforms = rays.uniforms;
     this.scene.add(rays.group);
     this.extraDisposables.push(rays.dispose);
 
@@ -648,7 +785,10 @@ export class GameEngine {
     this.buildInstancedForestTrees();
     this.buildInstancedMushrooms();
     this.buildInstancedFerns();
+    this.buildInstancedGrass();
+    this.buildInstancedFallenLogs();
     this.buildInstancedRocks();
+    this.buildHangingCanopyVines();
     this.buildBaseGifts();
   }
 
@@ -790,8 +930,10 @@ export class GameEngine {
     this.playerVel.z = 0;
     this.playerYaw = 0;
     this.camYaw = 0;
-    this.camPitch = -0.06;
-    this.camDistance = 10.6;
+    this.camPitch = -0.14;
+    this.camDistance = 8.4;
+    this.camLandingBounce = 0;
+    this.camLandingVel = 0;
     this.currentTier = 'floor';
     this.isGrounded = true;
     this.ladderRide = null;
@@ -805,6 +947,16 @@ export class GameEngine {
 
   public startMatch(durationMode: MatchDurationMode, botCount: number): void {
     this.sound.unlock();
+    const fromMenu = this.matchState === 'menu';
+    // Capture current sweeping title-screen camera for a seamless 1.4s swoop down behind the player's shoulder
+    if (fromMenu) {
+      this.swoopStartPos.copy(this.camCurrentPos);
+      this.swoopStartLook.copy(this.camCurrentLook);
+      this.camSwoopTimer = this.camSwoopDuration;
+    } else {
+      this.camSwoopTimer = 0;
+    }
+
     this.durationMode = durationMode;
     this.totalDuration = durationMode === 'quick' ? 180 : 360;
     this.timeRemaining = this.totalDuration;
@@ -816,6 +968,11 @@ export class GameEngine {
     this.giftRainTimer = 4.0;
     this.leaderId = null;
     this.goldenCrown.group.visible = false;
+    this.slowMoTimer = 0;
+    this.camShakeAmp = 0;
+    this.camShakeZoom = 0;
+    this.goldenFlash = 0;
+    this.trailNodes.forEach((n) => (n.life = 0));
 
     this.clearDynamicEntities();
     this.gifts.forEach((g) => {
@@ -839,8 +996,9 @@ export class GameEngine {
     this.resetPlayerPosition();
     this.spawnBots(this.activeBotCount);
 
-    this.pushPopup('DAWN FORAGE', 0, 4.5, 16, '#ffd966', '3-TIER MATCH START', 2.0);
+    this.pushPopup('GOLDEN HOUR', 0, 4.5, 16, '#ffbe76', '3-TIER MATCH START', 2.2);
     this.sound.playPhaseShift(false);
+    this.haptic(18);
     this.emitHud();
   }
 
@@ -924,52 +1082,50 @@ export class GameEngine {
   }
 
   private buildInstancedForestTrees(): void {
-    const trees = this.arena.forestTrees;
-    if (trees.length === 0) return;
+    const inner = this.arena.forestTrees;
+    const outer = this.arena.outerGiantTrees;
+    if (inner.length === 0 && outer.length === 0) return;
 
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.52, 6.2, 7);
-    trunkGeo.translate(0, 2.8, 0);
-    const cone1Geo = new THREE.ConeGeometry(2.7, 5.2, 7);
-    cone1Geo.translate(0, 6.8, 0);
-    const cone2Geo = new THREE.ConeGeometry(2.05, 4.4, 7);
-    cone2Geo.translate(0, 9.6, 0);
+    const treeGeos = buildOrganicTreeGeometries();
+    const populateRing = (list: typeof inner, castShadows: boolean): void => {
+      if (list.length === 0) return;
+      const trunks = new THREE.InstancedMesh(treeGeos.trunkGeo, this.materials.bark, list.length);
+      const foliage = new THREE.InstancedMesh(treeGeos.foliageGeo, this.materials.foliageDark, list.length);
+      trunks.castShadow = castShadows;
+      trunks.receiveShadow = true;
+      foliage.castShadow = castShadows;
+      foliage.receiveShadow = true;
 
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.materials.bark, trees.length);
-    const lower = new THREE.InstancedMesh(cone1Geo, this.materials.foliageDark, trees.length);
-    const upper = new THREE.InstancedMesh(cone2Geo, this.materials.foliageDark, trees.length);
-    trunks.castShadow = true;
-    lower.castShadow = true;
-    upper.castShadow = true;
+      list.forEach((t, i) => {
+        _dummy.position.set(t.x, t.y - 0.35, t.z);
+        _dummy.rotation.set(
+          Math.sin(i * 1.9) * 0.035,
+          t.rotation,
+          Math.cos(i * 2.3) * 0.035,
+        );
+        const hScale = t.scale * (0.9 + (i % 6) * 0.045);
+        _dummy.scale.set(t.scale, hScale, t.scale);
+        _dummy.updateMatrix();
+        trunks.setMatrixAt(i, _dummy.matrix);
+        foliage.setMatrixAt(i, _dummy.matrix);
 
-    trees.forEach((t, i) => {
-      _dummy.position.set(t.x, t.y - 0.35, t.z);
-      _dummy.rotation.set(0, t.rotation, 0);
-      _dummy.scale.set(t.scale, t.scale * (0.94 + (i % 5) * 0.04), t.scale);
-      _dummy.updateMatrix();
-      trunks.setMatrixAt(i, _dummy.matrix);
-      lower.setMatrixAt(i, _dummy.matrix);
-      upper.setMatrixAt(i, _dummy.matrix);
+        _color.setHex(t.tint);
+        // Subtle darker tint on outer towering background ring for atmospheric depth
+        if (!castShadows) _color.multiplyScalar(0.86);
+        foliage.setColorAt(i, _color);
+      });
 
-      _color.setHex(t.tint);
-      lower.setColorAt(i, _color);
-      _color.multiplyScalar(1.18);
-      upper.setColorAt(i, _color);
-    });
+      trunks.instanceMatrix.needsUpdate = true;
+      foliage.instanceMatrix.needsUpdate = true;
+      if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      foliage.computeBoundingSphere();
+      this.scene.add(trunks, foliage);
+    };
 
-    trunks.instanceMatrix.needsUpdate = true;
-    lower.instanceMatrix.needsUpdate = true;
-    upper.instanceMatrix.needsUpdate = true;
-    if (lower.instanceColor) lower.instanceColor.needsUpdate = true;
-    if (upper.instanceColor) upper.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    lower.computeBoundingSphere();
-    upper.computeBoundingSphere();
-    this.scene.add(trunks, lower, upper);
-    this.extraDisposables.push(() => {
-      trunkGeo.dispose();
-      cone1Geo.dispose();
-      cone2Geo.dispose();
-    });
+    populateRing(inner, true);
+    populateRing(outer, false);
+    this.extraDisposables.push(treeGeos.dispose);
   }
 
   private buildInstancedMushrooms(): void {
@@ -1012,34 +1168,62 @@ export class GameEngine {
   private buildInstancedFerns(): void {
     const list = this.arena.ferns;
     if (list.length === 0) return;
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const fronds = 5;
-    for (let f = 0; f < fronds; f++) {
-      const a = (f / fronds) * Math.PI * 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const px = -sa * 0.14;
-      const pz = ca * 0.14;
-      positions.push(
-        0, 0.04, 0, ca * 0.42 + px, 0.36, sa * 0.42 + pz, ca * 0.42 - px, 0.36, sa * 0.42 - pz,
-        ca * 0.42 - px, 0.36, sa * 0.42 - pz, ca * 0.42 + px, 0.36, sa * 0.42 + pz, ca * 0.88, 0.14, sa * 0.88,
-      );
-      for (let k = 0; k < 6; k++) normals.push(0, 1, 0);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.computeVertexNormals();
+    const geo = buildEnhancedFernGeometry();
 
     const mesh = new THREE.InstancedMesh(geo, this.materials.fern, list.length);
+    mesh.receiveShadow = true;
     list.forEach((f, i) => {
       _dummy.position.set(f.x, f.y - 0.05, f.z);
       _dummy.rotation.set(0, f.rotation, 0);
       _dummy.scale.setScalar(f.scale);
       _dummy.updateMatrix();
       mesh.setMatrixAt(i, _dummy.matrix);
-      _color.setHSL(0.32 + (i % 7) * 0.012, 0.45, 0.38 + (i % 4) * 0.04);
+      _color.setHSL(0.31 + (i % 7) * 0.014, 0.46, 0.36 + (i % 4) * 0.045);
+      mesh.setColorAt(i, _color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.scene.add(mesh);
+    this.extraDisposables.push(() => geo.dispose());
+  }
+
+  private buildInstancedGrass(): void {
+    const list = this.arena.grassTufts;
+    if (list.length === 0) return;
+    const geo = buildGrassTuftGeometry();
+    const mesh = new THREE.InstancedMesh(geo, this.materials.grass, list.length);
+    mesh.receiveShadow = true;
+    list.forEach((g, i) => {
+      _dummy.position.set(g.x, g.y - 0.04, g.z);
+      _dummy.rotation.set(0, g.rotation, 0);
+      _dummy.scale.set(g.scale, g.scale * (0.85 + (i % 5) * 0.08), g.scale);
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+      _color.setHSL(0.27 + (i % 9) * 0.011, 0.48, 0.34 + (i % 5) * 0.045);
+      mesh.setColorAt(i, _color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.scene.add(mesh);
+    this.extraDisposables.push(() => geo.dispose());
+  }
+
+  private buildInstancedFallenLogs(): void {
+    const list = this.arena.fallenLogs;
+    if (list.length === 0) return;
+    const geo = buildFallenLogGeometry();
+    const mesh = new THREE.InstancedMesh(geo, this.materials.logMoss, list.length);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    list.forEach((l, i) => {
+      _dummy.position.set(l.x, l.y - 0.14, l.z);
+      _dummy.rotation.set(0, l.rotationY, l.tiltZ);
+      _dummy.scale.setScalar(l.scale);
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+      _color.setHSL(0.08 + (i % 4) * 0.015, 0.25, 0.56 + (i % 3) * 0.06);
       mesh.setColorAt(i, _color);
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -1052,25 +1236,140 @@ export class GameEngine {
   private buildInstancedRocks(): void {
     const list = this.arena.rocks;
     if (list.length === 0) return;
-    const geo = new THREE.DodecahedronGeometry(0.9, 0);
+    const geo = new THREE.DodecahedronGeometry(0.9, 1);
+    const rp = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < rp.count; i++) {
+      const vx = rp.getX(i);
+      const vy = rp.getY(i);
+      const vz = rp.getZ(i);
+      const n = 0.88 + Math.sin(vx * 3.1 + vz * 2.4) * 0.12 + Math.cos(vy * 2.7) * 0.08;
+      rp.setXYZ(i, vx * n, vy * n, vz * n);
+    }
+    geo.computeVertexNormals();
     const mesh = new THREE.InstancedMesh(geo, this.materials.rock, list.length);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     list.forEach((r, i) => {
-      _dummy.position.set(r.x, r.y + r.scaleY * 0.2, r.z);
+      _dummy.position.set(r.x, r.y + r.scaleY * 0.16, r.z);
       _dummy.rotation.set(0.15 * (i % 3), r.rotation, 0.1 * (i % 2));
       _dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
       _dummy.updateMatrix();
       mesh.setMatrixAt(i, _dummy.matrix);
+      _color.setHSL(0.32 + (i % 5) * 0.02, 0.14, 0.56 + (i % 4) * 0.06);
+      mesh.setColorAt(i, _color);
     });
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     this.scene.add(mesh);
     this.extraDisposables.push(() => geo.dispose());
   }
 
+  private buildHangingCanopyVines(): void {
+    const anchors: { x: number; y: number; z: number; length: number; rotY: number }[] = [];
+    const curtainAnchors: { x: number; y: number; z: number; length: number; width: number; rotY: number }[] = [];
+
+    this.arena.disks.forEach((disk, di) => {
+      if (disk.tier !== 'canopy' || disk.style === 'landing') return;
+      const count = disk.innerHoleRadius ? 12 : 6;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + di * 0.45;
+        const r = disk.radius - 0.15;
+        anchors.push({
+          x: disk.cx + Math.cos(a) * r,
+          y: disk.topY - disk.thickness * 0.45,
+          z: disk.cz + Math.sin(a) * r,
+          length: 2.2 + ((i * 7 + di * 3) % 5) * 0.65,
+          rotY: a,
+        });
+      }
+
+      // Soft glowing moss curtains draping around Tier 2 rims
+      const mCount = disk.innerHoleRadius ? 10 : 5;
+      for (let i = 0; i < mCount; i++) {
+        const a = (i / mCount) * Math.PI * 2 + di * 0.72 + 0.25;
+        const r = disk.radius - 0.22;
+        curtainAnchors.push({
+          x: disk.cx + Math.cos(a) * r,
+          y: disk.topY - disk.thickness * 0.52,
+          z: disk.cz + Math.sin(a) * r,
+          length: 2.4 + ((i * 5 + di * 2) % 4) * 0.75,
+          width: 1.05 + (i % 3) * 0.28,
+          rotY: a + Math.PI / 2,
+        });
+      }
+    });
+
+    if (anchors.length > 0) {
+      const vines = buildHangingVinesMesh(anchors, this.materials.windTimeUniform);
+      this.scene.add(vines.mesh);
+      this.extraDisposables.push(vines.dispose);
+    }
+
+    // Add glowing moss curtains beneath Tier 2 suspension bridges as well
+    this.arena.bridges.forEach((b, bi) => {
+      if (b.tier !== 'canopy') return;
+      const yaw = Math.atan2(b.bx - b.ax, b.bz - b.az);
+      for (let s = 1; s <= 3; s++) {
+        const t = s / 4;
+        const side = s % 2 === 0 ? 1 : -1;
+        curtainAnchors.push({
+          x: THREE.MathUtils.lerp(b.ax, b.bx, t) + Math.cos(yaw) * (b.width * 0.48 * side),
+          y: 11.45 - Math.sin(t * Math.PI) * 0.35,
+          z: THREE.MathUtils.lerp(b.az, b.bz, t) - Math.sin(yaw) * (b.width * 0.48 * side),
+          length: 1.85 + ((bi + s) % 3) * 0.55,
+          width: 0.9,
+          rotY: yaw + Math.PI / 2,
+        });
+      }
+    });
+
+    if (curtainAnchors.length > 0) {
+      const curtains = buildHangingMossCurtains(curtainAnchors, this.materials.mossCurtainGlow);
+      this.scene.add(curtains.mesh);
+      this.extraDisposables.push(curtains.dispose);
+    }
+
+    // Curved catenary vine ropes draping between Tier 2 branches & support trees to frame the view
+    const vineSpans: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; sag: number; radius?: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a1 = (i * Math.PI) / 3;
+      const a2 = ((i + 1) * Math.PI) / 3;
+      const rOuter = 26.2;
+      const rInner = 7.4;
+
+      // Perimeter framing festoon linking neighboring support trees high above Tier 2
+      vineSpans.push({
+        ax: Math.cos(a1) * rOuter,
+        ay: 15.8 + (i % 2) * 1.6,
+        az: Math.sin(a1) * rOuter,
+        bx: Math.cos(a2) * rOuter,
+        by: 16.4 + ((i + 1) % 2) * 1.4,
+        bz: Math.sin(a2) * rOuter,
+        sag: 3.6 + (i % 2) * 0.9,
+        radius: 0.11,
+      });
+
+      // Radial canopy drape linking each support tree inward to the central Golden Tree
+      vineSpans.push({
+        ax: Math.cos(a1) * 23.2,
+        ay: 18.8 + (i % 3) * 1.1,
+        az: Math.sin(a1) * 23.2,
+        bx: Math.cos(a1 + 0.18) * rInner,
+        by: 20.6,
+        bz: Math.sin(a1 + 0.18) * rInner,
+        sag: 3.1,
+        radius: 0.085,
+      });
+    }
+
+    const vineRopes = buildBranchVineRopes(vineSpans, this.materials.bark, this.materials.emeraldGlow);
+    this.scene.add(vineRopes.group);
+    this.extraDisposables.push(vineRopes.dispose);
+  }
+
   private setupAmbientParticles(): void {
-    const count = 170;
+    const count = 260;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     this.ambientBaseX = new Float32Array(count);
@@ -1080,31 +1379,32 @@ export class GameEngine {
 
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 3 + Math.random() * 34;
-      const y = 1 + Math.random() * 32;
+      const r = 3 + Math.random() * 40;
+      const y = 0.8 + Math.random() * 32;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       this.ambientBaseX[i] = x;
       this.ambientBaseY[i] = y;
       this.ambientBaseZ[i] = z;
-      this.ambientSpeed[i] = 0.35 + Math.random() * 0.6;
+      this.ambientSpeed[i] = 0.3 + Math.random() * 0.65;
       positions[i * 3] = x;
       positions[i * 3 + 1] = y;
       positions[i * 3 + 2] = z;
-      _color.setHex(y > 16 ? 0xffe185 : i % 2 === 0 ? 0x7efce0 : 0xf7e9a3);
-      colors[i * 3] = _color.r;
-      colors[i * 3 + 1] = _color.g;
-      colors[i * 3 + 2] = _color.b;
+      const col = i % 2 === 0 ? this.ambientColorCurA : this.ambientColorCurB;
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.ambientColAttr = new THREE.BufferAttribute(colors, 3);
+    geo.setAttribute('color', this.ambientColAttr);
     const mat = new THREE.PointsMaterial({
-      size: 0.72,
+      size: 0.78,
       map: this.textures.sparkSprite,
       transparent: true,
-      opacity: 0.85,
+      opacity: PHASE_PRESETS.dawn.particleOpacity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       vertexColors: true,
@@ -1269,28 +1569,151 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = window.devicePixelRatio || 1;
+    if (this.isMobile) {
+      return this.quality === 'high' ? Math.min(dpr, 1.5) : Math.min(dpr, 1.0);
+    }
+    return this.quality === 'high' ? Math.min(dpr, 2.0) : Math.min(dpr, 1.5);
+  }
+
+  private bakeEnvironmentMap(): void {
+    // Generate procedural environment map directly from our sky dome so surfaces receive natural sky reflections.
+    // Scale sky dome to 0.25 (r = 58.75) so it renders inside PMREMGenerator's internal CubeCamera far=100 clip plane.
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    const envSky = createSkyDome();
+    envSky.scale.setScalar(0.25);
+    envScene.add(envSky);
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    this.envRT = envRT;
+    this.scene.environment = envRT.texture;
+    envSky.geometry.dispose();
+    (envSky.material as THREE.Material).dispose();
+    pmrem.dispose();
+  }
+
+  public setQuality(quality: GraphicsQuality): void {
+    const next: GraphicsQuality = this.isSoftwareGl ? 'low' : quality;
+    if (this.quality === next) return;
+    this.quality = next;
+    const enableHigh = next === 'high' && !this.isSoftwareGl;
+    const dpr = this.getTargetPixelRatio();
+    const w = this.mountEl.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.mountEl.clientHeight || window.innerHeight);
+
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.shadowMap.enabled = enableHigh;
+    if (this.sunLight) {
+      this.sunLight.castShadow = enableHigh;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.setSize(w, h);
+
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = enableHigh;
+      const bloomScale = this.isMobile ? 0.5 : 1;
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(w * bloomScale)),
+        Math.max(1, Math.floor(h * bloomScale)),
+      );
+    }
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed || this.isPausedByLifecycle || this.isContextLost) return;
+    if (this.isSoftwareGl) this.afterDraw(this.tick);
+    else this.frameId = requestAnimationFrame(this.tick);
+  }
+
+  private stopLoop(): void {
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.frameId = 0;
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
+    dom.addEventListener('contextmenu', this.handleContextMenu);
+    // Mouse camera orbit via pointer events (touch is handled independently via touch.identifier)
     dom.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
+
+    // True multi-touch camera orbit tracking by touch.identifier
+    dom.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+    dom.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+    dom.addEventListener('touchend', this.handleTouchEnd, { passive: false });
+    dom.addEventListener('touchcancel', this.handleTouchEnd, { passive: false });
+
     dom.addEventListener('wheel', this.handleWheel, { passive: false });
-    dom.addEventListener('webglcontextlost', this.handleContextLost);
-    dom.addEventListener('webglcontextrestored', this.handleContextRestored);
+    dom.addEventListener('webglcontextlost', this.handleContextLost, false);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored, false);
   }
+
+  private readonly handleContextMenu = (e: Event): void => {
+    e.preventDefault();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (this.disposed) return;
+    if (document.hidden) {
+      this.isPausedByLifecycle = true;
+      this.stopLoop();
+      this.keys.clear();
+      this.isDragging = false;
+      this.activePointerId = null;
+      this.activeTouchId = null;
+      this.virtualInput.moveX = 0;
+      this.virtualInput.moveY = 0;
+      this.virtualInput.sprint = false;
+      this.virtualInput.jumpPressed = false;
+      this.virtualInput.inspectHeld = false;
+      this.sound.suspend();
+    } else {
+      this.isPausedByLifecycle = false;
+      this.lastTime = performance.now();
+      this.sound.resume();
+      this.scheduleNextFrame();
+    }
+  };
 
   private readonly handleResize = (): void => {
     if (this.disposed) return;
     const w = this.mountEl.clientWidth || window.innerWidth;
     const h = Math.max(1, this.mountEl.clientHeight || window.innerHeight);
+    const dpr = this.getTargetPixelRatio();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      const bloomScale = this.isMobile ? 0.5 : 1;
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(w * bloomScale)),
+        Math.max(1, Math.floor(h * bloomScale)),
+      );
+    }
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -1327,6 +1750,7 @@ export class GameEngine {
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
+    if (e.pointerType !== 'mouse') return;
     this.sound.unlock();
     if (this.activePointerId !== null) return;
     this.activePointerId = e.pointerId;
@@ -1336,20 +1760,69 @@ export class GameEngine {
   };
 
   private readonly handlePointerMove = (e: PointerEvent): void => {
-    if (!this.isDragging || e.pointerId !== this.activePointerId) return;
+    if (e.pointerType !== 'mouse' || !this.isDragging || e.pointerId !== this.activePointerId) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    const sens = e.pointerType === 'touch' ? 0.0062 : 0.0048;
+    const sens = 0.0048;
     this.camYaw -= dx * sens;
     this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy * sens, -0.45, 1.05);
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
+    if (e.pointerType !== 'mouse') return;
     if (e.pointerId === this.activePointerId) {
       this.isDragging = false;
       this.activePointerId = null;
+    }
+  };
+
+  private readonly handleTouchStart = (e: TouchEvent): void => {
+    this.sound.unlock();
+    if (this.activeTouchId !== null) return;
+    // Track the first free touch on the canvas (prefer right-side drags if multiple land simultaneously)
+    let chosen: Touch | null = null;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (!chosen || t.clientX > chosen.clientX) {
+        chosen = t;
+      }
+    }
+    if (!chosen) return;
+    e.preventDefault();
+    this.activeTouchId = chosen.identifier;
+    this.isDragging = true;
+    this.lastPointerX = chosen.clientX;
+    this.lastPointerY = chosen.clientY;
+  };
+
+  private readonly handleTouchMove = (e: TouchEvent): void => {
+    if (this.activeTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.activeTouchId) {
+        e.preventDefault();
+        const dx = t.clientX - this.lastPointerX;
+        const dy = t.clientY - this.lastPointerY;
+        this.lastPointerX = t.clientX;
+        this.lastPointerY = t.clientY;
+        const sens = 0.0064;
+        this.camYaw -= dx * sens;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy * sens, -0.45, 1.05);
+        break;
+      }
+    }
+  };
+
+  private readonly handleTouchEnd = (e: TouchEvent): void => {
+    if (this.activeTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === this.activeTouchId) {
+        this.activeTouchId = null;
+        this.isDragging = false;
+        break;
+      }
     }
   };
 
@@ -1360,11 +1833,20 @@ export class GameEngine {
 
   private readonly handleContextLost = (e: Event): void => {
     e.preventDefault();
+    this.isContextLost = true;
+    this.stopLoop();
     this.onContextLost?.(true);
   };
 
   private readonly handleContextRestored = (): void => {
+    if (this.disposed) return;
+    this.isContextLost = false;
+    this.bakeEnvironmentMap();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.handleResize();
+    this.lastTime = performance.now();
     this.onContextLost?.(false);
+    this.scheduleNextFrame();
   };
 
   private findSafeTierLanding(tier: TierId, refX: number, refZ: number): { x: number; y: number; z: number } {
@@ -1444,7 +1926,10 @@ export class GameEngine {
       }
 
       const big = gained >= 70;
-      if (!bot) this.sound.playGiftPoints(big);
+      if (!bot) {
+        this.sound.playGiftPoints(big);
+        this.haptic(big ? [22, 30, 35] : 16);
+      }
       this.spawnBurst(gx, gy + 1.0, gz, big ? 28 : 16, big ? 4.8 : 3.2, 0xffd966);
       this.pushPopup(
         `+${gained}`,
@@ -1546,6 +2031,7 @@ export class GameEngine {
         this.playerVel.z = 0;
         this.isGrounded = false;
         this.sound.playLadderLaunch();
+        this.haptic([24, 30, 48]);
       }
       this.spawnBurst(gx, gy + 0.8, gz, 26, 4.6, 0x4df2c5);
       this.pushPopup('LADDER!', gx, gy + 2.3, gz, '#4df2c5', `+${gained} PTS`, 1.7);
@@ -1558,9 +2044,12 @@ export class GameEngine {
       if (bot) bot.hasMongooseCharm = false;
       else this.hasMongooseCharm = false;
 
-      if (!bot) this.sound.playShieldBlock();
-      this.spawnBurst(actorPos.x, actorPos.y + 1.2, actorPos.z, 26, 4.5, 0x52f5d4);
-      this.pushPopup('BLOCKED!', actorPos.x, actorPos.y + 2.4, actorPos.z, '#52f5d4', 'Mongoose Charm', 1.65);
+      if (!bot) {
+        this.sound.playShieldBlock();
+        this.haptic([20, 25, 20]);
+      }
+      this.spawnBurst(actorPos.x, actorPos.y + 1.2, actorPos.z, 26, 4.5, 0x00f5d4);
+      this.pushPopup('BLOCKED!', actorPos.x, actorPos.y + 2.4, actorPos.z, '#00f5d4', 'Mongoose Charm', 1.65);
       if (bot && Math.random() < 0.6) this.pushSpeechBubble(bot.profile.id, EMOTE_TEXT.haha, false);
       return;
     }
@@ -1595,9 +2084,14 @@ export class GameEngine {
     } else {
       this.stunTimer = STUN_DURATION;
       this.sound.playSnakeBite();
+      // Dramatic 150ms slow-motion dip + quick zoom-in + damped screen shake + haptic pulse!
+      this.slowMoTimer = 0.15;
+      this.camShakeAmp = isAlpha ? 0.72 : 0.52;
+      this.camShakeZoom = isAlpha ? 2.1 : 1.55;
+      this.haptic([45, 35, 75]);
     }
 
-    this.spawnBurst(gx, gy + 1.0, gz, 24, 4.6, isAlpha ? 0xd05cff : 0x6ef257);
+    this.spawnBurst(gx, gy + 1.0, gz, 34, 5.4, isAlpha ? 0xb5179e : 0xffbe76);
     this.pushPopup(
       gift.isDecoy ? 'DECOY TRAP!' : isAlpha ? 'ALPHA SNAKE!' : 'SNAKE BITE!',
       gx,
@@ -1758,6 +2252,26 @@ export class GameEngine {
     (this.skyUniforms.topColor.value as THREE.Color).lerp(preset.topColor, t);
     (this.skyUniforms.midColor.value as THREE.Color).lerp(preset.midColor, t);
     (this.skyUniforms.horizonColor.value as THREE.Color).lerp(preset.horizonColor, t);
+    (this.skyUniforms.sunColor.value as THREE.Color).lerp(preset.sunColor, t);
+    const sunDirU = this.skyUniforms.sunDir.value as THREE.Vector3;
+    _projVec.copy(preset.sunPos).normalize();
+    sunDirU.lerp(_projVec, t).normalize();
+    this.skyUniforms.nightFactor.value = THREE.MathUtils.lerp(
+      this.skyUniforms.nightFactor.value as number,
+      preset.nightFactor,
+      t,
+    );
+    this.skyUniforms.uTime.value = this.elapsed;
+
+    // Volumetric god rays shift smoothly with time of day
+    this.godRayUniforms.uColor.value.lerp(preset.godRayColor, t);
+    this.godRayUniforms.uOpacity.value = THREE.MathUtils.lerp(
+      this.godRayUniforms.uOpacity.value,
+      preset.godRayOpacity,
+      t,
+    );
+    this.godRayUniforms.uTime.value = this.elapsed;
+
     this.fog.color.lerp(preset.fogColor, t);
     this.fog.density = THREE.MathUtils.lerp(this.fog.density, preset.fogDensity, t);
     (this.scene.background as THREE.Color).lerp(preset.fogColor, t);
@@ -1775,6 +2289,29 @@ export class GameEngine {
 
     this.crownLight.intensity = THREE.MathUtils.lerp(this.crownLight.intensity, preset.crownLightIntensity, t);
     this.canopyLight.intensity = THREE.MathUtils.lerp(this.canopyLight.intensity, preset.canopyLightIntensity, t);
+
+    // Gentle slow-moving dappled sunlight sweeping across the forest floor
+    this.dappledSpot.color.lerp(preset.sunColor, t);
+    const spotIntensity = this.currentPhase === 'moonlit' ? 42 : this.currentPhase === 'twilight' ? 68 : 92;
+    this.dappledSpot.intensity = THREE.MathUtils.lerp(this.dappledSpot.intensity, spotIntensity, t);
+    this.dappledTarget.position.set(
+      Math.sin(this.elapsed * 0.22) * 14,
+      0,
+      8 + Math.cos(this.elapsed * 0.17) * 11,
+    );
+    this.dappledSpot.position.set(
+      this.dappledTarget.position.x + 12,
+      36,
+      this.dappledTarget.position.z + 6,
+    );
+
+    // Smoothly transition ambient motes (golden pollen in Dawn -> glowing fireflies in Twilight/Night)
+    this.ambientColorCurA.lerp(preset.particleColorA, t);
+    this.ambientColorCurB.lerp(preset.particleColorB, t);
+    const ptMat = this.ambientPoints.material as THREE.PointsMaterial;
+    ptMat.opacity = THREE.MathUtils.lerp(ptMat.opacity, preset.particleOpacity, t);
+
+    this.sound.setPhase(this.currentPhase);
   }
 
   private finishMatch(): void {
@@ -2449,12 +2986,31 @@ export class GameEngine {
       this.contactShadowMesh.position.set(this.playerPos.x, ride.ty + 0.04, this.playerPos.z);
       this.materials.contactShadow.opacity = 0.2;
       this.currentTier = getTierFromY(this.playerPos.y);
+
+      // Emit glowing emerald ribbon trail segments behind the ascending explorer
+      this.trailEmitAcc += dt;
+      if (this.trailEmitAcc >= 0.025) {
+        this.trailEmitAcc = 0;
+        for (let ti = 0; ti < this.trailNodes.length; ti++) {
+          const node = this.trailNodes[ti];
+          if (node.life <= 0) {
+            node.x = this.playerPos.x;
+            node.y = this.playerPos.y + 0.9;
+            node.z = this.playerPos.z;
+            node.life = 0.58;
+            break;
+          }
+        }
+      }
+
       if (t >= 1) {
         this.ladderRide = null;
         this.isGrounded = true;
         this.playerVel.y = 0;
-        this.spawnBurst(this.playerPos.x, this.playerPos.y, this.playerPos.z, 20, 4.0, 0x4df2c5);
+        this.goldenFlash = 0.85; // soft golden flash upon landing on the higher tier!
+        this.spawnBurst(this.playerPos.x, this.playerPos.y, this.playerPos.z, 26, 4.6, 0xffe0a3);
         this.sound.playTierChime(this.currentTier === 'crown');
+        this.haptic(28);
       }
       return;
     }
@@ -2555,6 +3111,15 @@ export class GameEngine {
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.sound.playJump();
+      // Subtle leaf-burst particle puff when jumping off branches or mossy floor!
+      this.spawnBurst(
+        this.playerPos.x,
+        this.playerPos.y + 0.12,
+        this.playerPos.z,
+        this.currentTier === 'floor' ? 6 : 11,
+        2.1,
+        this.currentTier === 'crown' ? 0xffdf7a : 0x62cf72,
+      );
     }
 
     this.playerPos.x += this.playerVel.x * dt;
@@ -2576,7 +3141,10 @@ export class GameEngine {
       this.isGrounded = true;
       if (!wasGrounded && impact > 4.5) {
         this.landingSquash = Math.min(0.28, impact / 45);
+        // Gentle camera landing bounce spring impulse
+        this.camLandingVel -= Math.min(3.4, impact * 0.18);
         this.sound.playLand(impact);
+        this.spawnBurst(this.playerPos.x, this.playerPos.y + 0.08, this.playerPos.z, 6, 1.8, 0xbfa880);
       }
     } else if (wasGrounded && this.playerPos.y - _hit.height <= 0.52 && this.playerVel.y <= 0) {
       this.playerPos.y = _hit.height;
@@ -2635,8 +3203,22 @@ export class GameEngine {
 
       this.footstepTimer -= dt;
       if (this.footstepTimer <= 0) {
-        this.footstepTimer = this.isSprinting ? 0.25 : 0.36;
-        this.sound.playFootstep(this.isSprinting, this.currentSurfaceId !== 'floor');
+        this.footstepTimer = this.isSprinting ? 0.24 : 0.36;
+        const onWood = this.currentSurfaceId !== 'floor';
+        this.sound.playFootstep(this.isSprinting, onWood);
+        if (this.isSprinting) {
+          // Soft footstep dust puff when running
+          this.spawnTellParticle(
+            this.playerPos.x + (Math.random() - 0.5) * 0.32,
+            this.playerPos.y + 0.08,
+            this.playerPos.z + (Math.random() - 0.5) * 0.32,
+            (Math.random() - 0.5) * 0.8,
+            0.55 + Math.random() * 0.45,
+            (Math.random() - 0.5) * 0.8,
+            onWood ? 0xd9bf9a : 0xc4b591,
+            0.42,
+          );
+        }
       }
     } else if (!this.isGrounded) {
       this.explorer.leftLeg.rotation.x = THREE.MathUtils.damp(this.explorer.leftLeg.rotation.x, 0.36, 10, dt);
@@ -2664,47 +3246,139 @@ export class GameEngine {
   }
 
   private computeCameraGoal(outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    const focusY = this.playerPos.y + 2.25;
-    outLook.set(this.playerPos.x, focusY, this.playerPos.z);
+    // Closer over-the-shoulder adventure framing so towering trees soar above
+    const shoulderOffset = 0.72;
+    const rightX = Math.cos(this.camYaw);
+    const rightZ = -Math.sin(this.camYaw);
+    const pivotX = this.playerPos.x + rightX * shoulderOffset;
+    const pivotZ = this.playerPos.z + rightZ * shoulderOffset;
+    const focusY = this.playerPos.y + 2.45 + this.camLandingBounce;
+    outLook.set(pivotX, focusY, pivotZ);
+
     const cosP = Math.cos(this.camPitch);
     const sinP = Math.sin(this.camPitch);
-    const cx = this.playerPos.x + Math.sin(this.camYaw) * cosP * this.camDistance;
-    const cz = this.playerPos.z + Math.cos(this.camYaw) * cosP * this.camDistance;
-    let cy = focusY + sinP * this.camDistance + 0.5;
-    const floorUnderCam = getFloorHeight(cx, cz) + 1.05;
+    const dirX = Math.sin(this.camYaw) * cosP;
+    const dirZ = Math.cos(this.camYaw) * cosP;
+
+    let safeDist = this.camDistance;
+    // Smoothly pull camera inward if a tree trunk sits between pivot and desired camera position
+    for (let i = 0; i < this.arena.trunks.length; i++) {
+      const tr = this.arena.trunks[i];
+      if (this.playerPos.y > tr.height) continue;
+      const dx = tr.x - pivotX;
+      const dz = tr.z - pivotZ;
+      const proj = dx * dirX + dz * dirZ;
+      if (proj < 0.2 || proj > safeDist) continue;
+      const perpSq = dx * dx + dz * dz - proj * proj;
+      const blockR = THREE.MathUtils.lerp(tr.radiusBottom, tr.radiusTop, Math.min(1, this.playerPos.y / 28)) + 0.85;
+      if (perpSq < blockR * blockR) {
+        const hitDist = Math.max(2.6, proj - Math.sqrt(Math.max(0, blockR * blockR - perpSq)));
+        if (hitDist < safeDist) safeDist = hitDist;
+      }
+    }
+
+    const cx = pivotX + dirX * safeDist;
+    const cz = pivotZ + dirZ * safeDist;
+    let cy = focusY + sinP * safeDist + 0.35;
+    const floorUnderCam = getFloorHeight(cx, cz) + 0.92;
     if (cy < floorUnderCam) cy = floorUnderCam;
     outPos.set(cx, cy, cz);
   }
 
-  private updateCamera(dt: number): void {
+  private updateCamera(dt: number, rawDt: number): void {
+    // Damped spring landing bounce recovery
+    const stiffness = 68;
+    const damping = 12;
+    this.camLandingVel += (-this.camLandingBounce * stiffness - this.camLandingVel * damping) * dt;
+    this.camLandingBounce += this.camLandingVel * dt;
+
+    // Decay golden landing flash, screen shake, and snake strike zoom smoothly in real time
+    this.goldenFlash = Math.max(0, this.goldenFlash - rawDt * 2.1);
+    this.camShakeAmp = THREE.MathUtils.damp(this.camShakeAmp, 0, 9.5, rawDt);
+    this.camShakeZoom = THREE.MathUtils.damp(this.camShakeZoom, 0, 6.5, rawDt);
+
+    // Animate pooled glowing emerald ribbon trail nodes
+    for (let ti = 0; ti < this.trailNodes.length; ti++) {
+      const node = this.trailNodes[ti];
+      if (node.life <= 0) {
+        _dummy.position.set(0, -999, 0);
+        _dummy.scale.setScalar(0.001);
+      } else {
+        node.life = Math.max(0, node.life - rawDt);
+        const s = (node.life / 0.58) * 1.15;
+        _dummy.position.set(node.x, node.y, node.z);
+        _dummy.rotation.set(0, this.elapsed * 3.0 + ti * 0.4, 0);
+        _dummy.scale.set(s, s * 1.35, s);
+      }
+      _dummy.updateMatrix();
+      this.trailMesh.setMatrixAt(ti, _dummy.matrix);
+    }
+    this.trailMesh.instanceMatrix.needsUpdate = true;
+
+    const isInspecting =
+      this.matchState === 'playing' &&
+      this.nearbyGift !== null &&
+      this.nearbyGift.active &&
+      (this.keys.has('KeyF') || this.virtualInput.inspectHeld);
+
     if (this.matchState === 'menu') {
-      this.camYaw += dt * 0.14;
-      const r = 30.5;
-      _desiredCamPos.set(Math.sin(this.camYaw) * r, 16.5, Math.cos(this.camYaw) * r);
-      _camLookTarget.set(0, 12.5, 0);
+      // Wide sweeping cinematic arc orbiting the Golden Canopy Tree & glowing gifts
+      this.camYaw += dt * 0.11;
+      const r = 27.5 + Math.sin(this.elapsed * 0.24) * 5.2;
+      const h = 15.2 + Math.sin(this.elapsed * 0.31) * 3.8;
+      _desiredCamPos.set(Math.sin(this.camYaw) * r, h, Math.cos(this.camYaw) * r);
+      _camLookTarget.set(Math.sin(this.elapsed * 0.19) * 2.5, 11.8 + Math.cos(this.elapsed * 0.27) * 1.6, 0);
     } else if (this.matchState === 'podium') {
       this.podiumOrbitAngle += dt * 0.25;
       const sway = Math.sin(this.podiumOrbitAngle) * 3.8;
       _desiredCamPos.set(PODIUM_ORIGIN.x + sway, PODIUM_ORIGIN.y + 4.4, PODIUM_ORIGIN.z + 11.2);
       _camLookTarget.set(PODIUM_ORIGIN.x, PODIUM_ORIGIN.y + 2.8, PODIUM_ORIGIN.z);
     } else {
+      const savedDist = this.camDistance;
+      // Tighten smoothly when inspecting a gift or zooming in on a Snake strike
+      const inspectPull = isInspecting ? 2.0 : 0;
+      this.camDistance = Math.max(4.4, savedDist - inspectPull - this.camShakeZoom);
       this.computeCameraGoal(_desiredCamPos, _camLookTarget);
+      this.camDistance = savedDist;
     }
 
-    const followLambda = this.matchState === 'playing' ? 11.5 : 3.2;
-    this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _desiredCamPos.x, followLambda, dt);
-    this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _desiredCamPos.y, followLambda, dt);
-    this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _desiredCamPos.z, followLambda, dt);
-    this.camCurrentLook.x = THREE.MathUtils.damp(this.camCurrentLook.x, _camLookTarget.x, 10, dt);
-    this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _camLookTarget.y, 10, dt);
-    this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _camLookTarget.z, 10, dt);
+    if (this.camSwoopTimer > 0 && this.matchState === 'playing') {
+      // Seamless 1.4s cubic-eased swoop from sky orbit directly behind the player's shoulder
+      this.camSwoopTimer = Math.max(0, this.camSwoopTimer - rawDt);
+      const u = 1 - this.camSwoopTimer / this.camSwoopDuration;
+      const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      this.camCurrentPos.lerpVectors(this.swoopStartPos, _desiredCamPos, ease);
+      this.camCurrentLook.lerpVectors(this.swoopStartLook, _camLookTarget, ease);
+    } else {
+      const followLambda = this.matchState === 'playing' ? 11.5 : 2.8;
+      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _desiredCamPos.x, followLambda, rawDt);
+      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _desiredCamPos.y, followLambda, rawDt);
+      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _desiredCamPos.z, followLambda, rawDt);
+      this.camCurrentLook.x = THREE.MathUtils.damp(this.camCurrentLook.x, _camLookTarget.x, 10, rawDt);
+      this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _camLookTarget.y, 10, rawDt);
+      this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _camLookTarget.z, 10, rawDt);
+    }
 
-    this.camera.position.copy(this.camCurrentPos);
+    // Apply damped screen shake offset on Snake strikes
+    const shakeX = this.camShakeAmp > 0.01 ? Math.sin(this.elapsed * 58) * this.camShakeAmp : 0;
+    const shakeY = this.camShakeAmp > 0.01 ? Math.cos(this.elapsed * 64) * this.camShakeAmp * 0.72 : 0;
+
+    this.camera.position.set(
+      this.camCurrentPos.x + shakeX,
+      this.camCurrentPos.y + shakeY,
+      this.camCurrentPos.z,
+    );
     this.camera.lookAt(this.camCurrentLook);
 
-    const targetFov = this.matchState === 'playing' && this.isSprinting ? 64 : 58;
+    // Dynamic FOV choreography: +12° on Spirit Vine launch, +6° sprint, -3° inspect tension
+    let targetFov = 58;
+    if (this.matchState === 'playing') {
+      if (this.ladderRide) targetFov = 70;
+      else if (this.isSprinting) targetFov = 64;
+      else if (isInspecting) targetFov = 55;
+    }
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7.5, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7.2, rawDt);
       this.camera.updateProjectionMatrix();
     }
   }
@@ -2802,16 +3476,65 @@ export class GameEngine {
       item.cap.scale.set(breath + item.squash * 0.55, breath - item.squash * 0.72, breath + item.squash * 0.55);
     }
 
+    // Advance GPU wind sway shader clock & ambient forest soundscape
+    this.materials.windTimeUniform.value = this.elapsed;
+    this.sound.updateAmbience(dt);
+
+    // Move pooled soft point-lights onto the 5 nearest active Mystery Gifts to light nearby grass & bark!
+    if (this.giftLights.length > 0) {
+      const candidates: { g: ActiveGift; dSq: number }[] = [];
+      for (let i = 0; i < this.gifts.length; i++) {
+        const g = this.gifts[i];
+        if (!g.active || g.isRainDrop) continue;
+        const dx = g.spawn.x - this.playerPos.x;
+        const dy = g.spawn.y - this.playerPos.y;
+        const dz = g.spawn.z - this.playerPos.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < 680) candidates.push({ g, dSq });
+      }
+      candidates.sort((a, b) => a.dSq - b.dSq);
+      const nightBoost = this.currentPhase === 'moonlit' ? 1.55 : this.currentPhase === 'twilight' ? 1.25 : 0.92;
+      for (let li = 0; li < this.giftLights.length; li++) {
+        const light = this.giftLights[li];
+        const entry = candidates[li];
+        if (!entry) {
+          light.intensity = 0;
+          continue;
+        }
+        const g = entry.g;
+        const colorHex =
+          g.spawn.kind === 'prism'
+            ? 0x00f5d4
+            : g.spawn.kind === 'lantern'
+              ? 0xffb703
+              : g.spawn.kind === 'totem'
+                ? 0xb5179e
+                : 0xffb703;
+        light.color.setHex(colorHex);
+        light.position.set(g.spawn.x, g.spawn.y + 1.25, g.spawn.z);
+        light.intensity = (16 + Math.sin(this.elapsed * 3.1 + g.phase) * 3.4) * nightBoost;
+      }
+    }
+
     const attr = this.ambientPoints.geometry.attributes.position as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
+    const cArr = this.ambientColAttr.array as Float32Array;
+    const fireflyPulse = this.currentPhase === 'dawn' ? 0.14 : 0.42;
     for (let i = 0; i < this.ambientSpeed.length; i++) {
       const sp = this.ambientSpeed[i];
       const t = this.elapsed * sp + i * 0.9;
-      arr[i * 3] = this.ambientBaseX[i] + Math.sin(t) * 0.95;
-      arr[i * 3 + 1] = this.ambientBaseY[i] + Math.cos(t * 0.7) * 0.85;
-      arr[i * 3 + 2] = this.ambientBaseZ[i] + Math.sin(t * 0.5 + 1.2) * 0.95;
+      arr[i * 3] = this.ambientBaseX[i] + Math.sin(t) * 1.15;
+      arr[i * 3 + 1] = this.ambientBaseY[i] + Math.cos(t * 0.72) * 0.95;
+      arr[i * 3 + 2] = this.ambientBaseZ[i] + Math.sin(t * 0.54 + 1.2) * 1.15;
+
+      const baseCol = i % 2 === 0 ? this.ambientColorCurA : this.ambientColorCurB;
+      const glow = 1 - fireflyPulse + fireflyPulse * (0.5 + 0.5 * Math.sin(this.elapsed * (2.2 + sp) + i * 1.7));
+      cArr[i * 3] = baseCol.r * glow;
+      cArr[i * 3 + 1] = baseCol.g * glow;
+      cArr[i * 3 + 2] = baseCol.b * glow;
     }
     attr.needsUpdate = true;
+    this.ambientColAttr.needsUpdate = true;
 
     const bArr = this.burstPosAttr.array as Float32Array;
     let burstDirty = false;
@@ -2923,6 +3646,12 @@ export class GameEngine {
 
     const pInfo = getPhaseInfo(1 - this.timeRemaining / Math.max(1, this.totalDuration));
 
+    const isInspecting =
+      this.matchState === 'playing' &&
+      this.nearbyGift !== null &&
+      this.nearbyGift.active &&
+      (this.keys.has('KeyF') || this.virtualInput.inspectHeld);
+
     this.onHudUpdate({
       matchState: this.matchState,
       phase: this.currentPhase,
@@ -2935,11 +3664,15 @@ export class GameEngine {
       elevation: Math.max(0, Math.round(this.playerPos.y)),
       stamina: Math.round(this.stamina),
       score: this.playerStats.score,
+      fps: this.currentFps,
       isSprinting: this.isSprinting,
       isGrounded: this.isGrounded,
       isExhausted: this.isExhausted,
       isStunned: this.stunTimer > 0 || this.snakeKnock !== null,
       isOnLadder: this.ladderRide !== null,
+      isInspecting,
+      isTransitioning: this.camSwoopTimer > 0.25,
+      goldenFlash: this.goldenFlash,
       hasMongooseCharm: this.hasMongooseCharm,
       decoyCount: this.decoyCount,
       leaderboard,
@@ -2971,11 +3704,28 @@ export class GameEngine {
   }
 
   private readonly tick = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.isPausedByLifecycle || this.isContextLost) return;
 
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
+
+    // Lightweight FPS sampling updated every 0.5s
+    this.fpsFrames++;
+    this.fpsElapsed += rawDt;
+    if (this.fpsElapsed >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrames / this.fpsElapsed);
+      this.fpsFrames = 0;
+      this.fpsElapsed = 0;
+    }
+
+    // 150ms dramatic slow-motion dip (timeScale = 0.25) on Ambush Serpent strikes
+    let timeScale = 1.0;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      timeScale = 0.25;
+    }
+    const dt = rawDt * timeScale;
     this.elapsed += dt;
 
     this.updatePhaseLighting(dt);
@@ -2983,35 +3733,44 @@ export class GameEngine {
     this.updateBots(dt);
     this.updatePlayer(dt);
     this.updateLeaderCrown(dt);
-    this.updateCamera(dt);
+    this.updateCamera(dt, rawDt);
     this.updateAnimations(dt);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer && this.quality === 'high') {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
-    this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.06) {
+    this.hudEmitTimer += rawDt;
+    if (this.hudEmitTimer >= 0.05) {
       this.hudEmitTimer = 0;
       this.emitHud();
     }
 
-    if (this.isSoftwareGl) this.afterDraw(this.tick);
-    else this.frameId = requestAnimationFrame(this.tick);
+    this.scheduleNextFrame();
   };
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
+    this.stopLoop();
 
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
+    dom.removeEventListener('contextmenu', this.handleContextMenu);
     dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('touchstart', this.handleTouchStart);
+    dom.removeEventListener('touchmove', this.handleTouchMove);
+    dom.removeEventListener('touchend', this.handleTouchEnd);
+    dom.removeEventListener('touchcancel', this.handleTouchEnd);
     dom.removeEventListener('wheel', this.handleWheel);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
@@ -3024,8 +3783,10 @@ export class GameEngine {
     this.explorer.dispose();
     this.materials.dispose();
     this.textures.dispose();
+    this.envRT?.dispose();
     this.extraDisposables.forEach((fn) => fn());
     this.sound.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.mountEl) this.mountEl.removeChild(dom);
   }

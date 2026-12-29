@@ -14,6 +14,8 @@ export type UtilityItem = 'mongoose' | 'decoy';
 
 export type EmoteId = 'over_here' | 'watch_out' | 'haha';
 
+export type GraphicsQuality = 'high' | 'low';
+
 export interface NearbyGiftInfo {
   id: string;
   kind: GiftKind;
@@ -98,11 +100,15 @@ export interface HudSnapshot {
   elevation: number;
   stamina: number; // 0..100
   score: number;
+  fps: number;
   isSprinting: boolean;
   isGrounded: boolean;
   isExhausted: boolean;
   isStunned: boolean;
   isOnLadder: boolean;
+  isInspecting: boolean;
+  isTransitioning: boolean;
+  goldenFlash: number;
   hasMongooseCharm: boolean;
   decoyCount: number;
   leaderboard: LeaderboardEntry[];
@@ -230,3 +236,21 @@ export interface RockProp {
   scaleZ: number;
   rotation: number;
 }
+
+export interface GrassProp {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface LogProp {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotationY: number;
+  tiltZ: number;
+}
+

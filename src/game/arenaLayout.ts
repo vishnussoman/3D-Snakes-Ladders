@@ -4,6 +4,8 @@ import type {
   DiskPlatform,
   FernProp,
   GiftSpawn,
+  GrassProp,
+  LogProp,
   MushroomProp,
   RibbonBridge,
   RockProp,
@@ -41,28 +43,52 @@ export function getFloorHeight(x: number, z: number): number {
 
   // Keep the central sanctuary & spawn clearing gently sculpted so ramps land cleanly.
   const clearingFlat = Math.min(1, Math.max(0, (r - 12) / 14));
-  const undulation =
-    (Math.sin(x * 0.085) * Math.cos(z * 0.08) * 0.55 +
-      Math.sin((x + z) * 0.14) * 0.25 +
-      Math.cos((x * 0.19 - z * 0.16)) * 0.18) *
-    (0.35 + 0.65 * clearingFlat);
+  const rollingHills =
+    (Math.sin(x * 0.075) * Math.cos(z * 0.072) * 0.92 +
+      Math.sin((x + z) * 0.13) * 0.36 +
+      Math.cos(x * 0.17 - z * 0.15) * 0.24) *
+    (0.32 + 0.68 * clearingFlat);
+
+  // Subtle sunken mossy clearings in open glades between support trees
+  const clearingA = Math.exp(-((x - 10) * (x - 10) + (z - 14) * (z - 14)) / 62) * -0.45;
+  const clearingB = Math.exp(-((x + 12) * (x + 12) + (z - 11) * (z - 11)) / 58) * -0.42;
+  const clearingC = Math.exp(-((x + 3) * (x + 3) + (z + 18) * (z + 18)) / 72) * -0.48;
+
+  // Raised root mound beneath the central Golden Canopy Tree (fades gently before r = 9)
+  const centerMound = Math.exp(-(r * r) / 28) * 0.85;
+
+  // Raised root mounds beneath the 6 ancient support trunks (r = 28 at 60° steps)
+  let supportMounds = 0;
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const dx = x - Math.cos(a) * 28.0;
+    const dz = z - Math.sin(a) * 28.0;
+    supportMounds += Math.exp(-(dx * dx + dz * dz) / 22) * 1.15;
+  }
+
+  // Keep player spawn path around (0, 22.8) smooth for grounded framing
+  const spawnFade = Math.min(1, Math.hypot(x, z - 22.8) / 6.5);
+  const organic =
+    (rollingHills + clearingA + clearingB + clearingC) * (0.35 + 0.65 * spawnFade) +
+    centerMound +
+    supportMounds;
 
   // Subtle bowl dish inside playable zone (r <= 40), rising smoothly into mossy cliffs outside.
   let bowl = 0;
   if (r > 32) {
     const t = (r - 32) / 36;
     const smoothT = Math.min(t, 1.8);
-    bowl = smoothT * smoothT * 11.5;
+    bowl = smoothT * smoothT * 12.2;
   }
   if (r > 52) {
     const rimNoise =
-      Math.sin(Math.atan2(z, x) * 7.0) * 2.2 +
-      Math.cos(Math.atan2(z, x) * 11.0 + 0.8) * 1.4;
+      Math.sin(Math.atan2(z, x) * 7.0) * 2.5 +
+      Math.cos(Math.atan2(z, x) * 11.0 + 0.8) * 1.6;
     const rimFade = Math.min(1, (r - 52) / 16);
     bowl += rimNoise * rimFade;
   }
 
-  return undulation * Math.max(0.25, 1 - Math.max(0, r - 44) / 28) + bowl;
+  return organic * Math.max(0.28, 1 - Math.max(0, r - 44) / 28) + bowl;
 }
 
 export function getTierFromY(y: number): TierId {
@@ -92,8 +118,11 @@ export interface ArenaData {
   bounceMushrooms: BounceMushroom[];
   giftSpawns: GiftSpawn[];
   forestTrees: TreeProp[];
+  outerGiantTrees: TreeProp[];
   mushrooms: MushroomProp[];
   ferns: FernProp[];
+  grassTufts: GrassProp[];
+  fallenLogs: LogProp[];
   rocks: RockProp[];
 }
 
@@ -504,68 +533,100 @@ export function buildArenaData(): ArenaData {
     },
   );
 
-  // Decorative stylized low-poly forest trees in bowl perimeter & outer cliffs (outside clear atrium)
+  // Decorative stylized organic forest trees in bowl perimeter & dense outer giant tree wall
   const forestTrees: TreeProp[] = [];
-  const treeTints = [0x3b7a4f, 0x2f6b47, 0x4b8a55, 0x558c4b, 0x366d52, 0x628c45];
+  const outerGiantTrees: TreeProp[] = [];
+  const treeTints = [0x1f5c4d, 0x267056, 0x388e5a, 0x4aa35c, 0x67b85f, 0x88c963, 0x2a6950];
 
-  // Inner bowl edge accents (r = 32..42) carefully avoiding support trunks & ramps
-  for (let i = 0; i < 32; i++) {
-    const angle = (i / 32) * Math.PI * 2 + (rng() - 0.5) * 0.14;
+  // Inner bowl edge accents (r = 33..43) carefully avoiding support trunks & ramps
+  for (let i = 0; i < 42; i++) {
+    const angle = (i / 42) * Math.PI * 2 + (rng() - 0.5) * 0.14;
     const r = 34 + rng() * 9;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    // Skip right behind spawn point so the camera has plenty of room
     if (Math.hypot(x - 0, z - 28) < 6.5) continue;
     forestTrees.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.78 + rng() * 0.55,
+      scale: 0.85 + rng() * 0.58,
       rotation: rng() * Math.PI * 2,
       tint: treeTints[Math.floor(rng() * treeTints.length)],
     });
   }
 
-  // Outer cliff rim dense grove creating a natural enclosed forest bowl horizon (r = 47..78)
-  for (let i = 0; i < 78; i++) {
-    const angle = (i / 78) * Math.PI * 2 + (rng() - 0.5) * 0.12;
-    const r = 47 + rng() * 30;
+  // Mid cliff rim grove (r = 45..64)
+  for (let i = 0; i < 64; i++) {
+    const angle = (i / 64) * Math.PI * 2 + (rng() - 0.5) * 0.12;
+    const r = 45 + rng() * 19;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
     forestTrees.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 1.05 + rng() * 0.95,
+      scale: 1.15 + rng() * 0.82,
       rotation: rng() * Math.PI * 2,
       tint: treeTints[Math.floor(rng() * treeTints.length)],
     });
   }
 
-  // Glowing floor mushrooms (clustered organically near roots, clearings, and ramp entries)
+  // Dense towering outer wall of giant background trees (r = 60..96) so no empty void is ever visible
+  for (let i = 0; i < 108; i++) {
+    const ring = i % 2 === 0 ? 60 + rng() * 16 : 75 + rng() * 21;
+    const angle = (i / 108) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+    const x = Math.cos(angle) * ring;
+    const z = Math.sin(angle) * ring;
+    outerGiantTrees.push({
+      x,
+      y: getFloorHeight(x, z),
+      z,
+      scale: 1.85 + rng() * 1.45,
+      rotation: rng() * Math.PI * 2,
+      tint: treeTints[Math.floor(rng() * treeTints.length)],
+    });
+  }
+
+  // Glowing floor mushrooms + Tier 2 Canopy platform mushrooms!
   const mushrooms: MushroomProp[] = [];
-  const glowColors = [0x45f2c8, 0x56d8f5, 0xffc857, 0x7eff9e];
-  for (let i = 0; i < 54; i++) {
+  const glowColors = [0x00f5d4, 0x00f5d4, 0xffb703, 0xb5179e, 0x88c963];
+  for (let i = 0; i < 72; i++) {
     const angle = rng() * Math.PI * 2;
-    const r = 4.6 + rng() * 34;
+    const r = 4.6 + rng() * 35;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    if (Math.hypot(x, z - 24) < 3.0) continue; // keep spawn pad uncluttered
+    if (Math.hypot(x, z - 24) < 3.0) continue;
     mushrooms.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.55 + rng() * 0.95,
+      scale: 0.5 + rng() * 0.95,
       rotation: rng() * Math.PI * 2,
       colorHex: glowColors[Math.floor(rng() * glowColors.length)],
     });
   }
+  // Scatter glowing mushrooms around Tier 2 Canopy platform rims
+  disks.forEach((disk) => {
+    if (disk.tier !== 'canopy' || disk.style === 'landing' || disk.innerHoleRadius) return;
+    for (let k = 0; k < 3; k++) {
+      const a = rng() * Math.PI * 2;
+      const r = disk.radius * (0.64 + rng() * 0.26);
+      mushrooms.push({
+        x: disk.cx + Math.cos(a) * r,
+        y: disk.topY,
+        z: disk.cz + Math.sin(a) * r,
+        scale: 0.45 + rng() * 0.52,
+        rotation: rng() * Math.PI * 2,
+        colorHex: glowColors[Math.floor(rng() * glowColors.length)],
+      });
+    }
+  });
 
-  // Ferns carpeting the mossy forest floor
+  // Ferns carpeting Tier 1 mossy forest floor + accenting Tier 2 Canopy pads
   const ferns: FernProp[] = [];
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 165; i++) {
     const angle = rng() * Math.PI * 2;
-    const r = 5.0 + rng() * 36;
+    const r = 4.8 + rng() * 36;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
     if (Math.hypot(x, z - 23) < 2.8) continue;
@@ -573,16 +634,68 @@ export function buildArenaData(): ArenaData {
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.75 + rng() * 0.75,
+      scale: 0.72 + rng() * 0.85,
       rotation: rng() * Math.PI * 2,
+    });
+  }
+  disks.forEach((disk) => {
+    if (disk.tier !== 'canopy' || disk.style === 'landing') return;
+    const count = disk.innerHoleRadius ? 10 : 4;
+    for (let k = 0; k < count; k++) {
+      const a = rng() * Math.PI * 2;
+      const r = disk.innerHoleRadius
+        ? disk.radius - 0.65 - rng() * 0.85
+        : disk.radius * (0.62 + rng() * 0.3);
+      ferns.push({
+        x: disk.cx + Math.cos(a) * r,
+        y: disk.topY,
+        z: disk.cz + Math.sin(a) * r,
+        scale: 0.52 + rng() * 0.48,
+        rotation: rng() * Math.PI * 2,
+      });
+    }
+  });
+
+  // Hundreds of swaying grass blade tufts across Tier 1 clearing & outer bowl
+  const grassTufts: GrassProp[] = [];
+  for (let i = 0; i < 620; i++) {
+    const angle = rng() * Math.PI * 2;
+    const r = 4.2 + Math.pow(rng(), 0.75) * 38;
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+    if (Math.hypot(x, z - 22.8) < 2.2) continue;
+    grassTufts.push({
+      x,
+      y: getFloorHeight(x, z),
+      z,
+      scale: 0.65 + rng() * 0.9,
+      rotation: rng() * Math.PI * 2,
+    });
+  }
+
+  // Fallen mossy logs grounding Tier 1 floor & natural accents near Tier 2 canopy pads
+  const fallenLogs: LogProp[] = [];
+  for (let i = 0; i < 20; i++) {
+    const angle = (i / 20) * Math.PI * 2 + (rng() - 0.5) * 0.3;
+    const r = 10.5 + rng() * 26;
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+    if (Math.hypot(x, z - 22.8) < 5.2) continue;
+    fallenLogs.push({
+      x,
+      y: getFloorHeight(x, z),
+      z,
+      scale: 0.72 + rng() * 0.68,
+      rotationY: rng() * Math.PI * 2,
+      tiltZ: (rng() - 0.5) * 0.1,
     });
   }
 
   // Mossy boulders grounding the bowl and framing the perimeter
   const rocks: RockProp[] = [];
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 58; i++) {
     const angle = rng() * Math.PI * 2;
-    const r = 8.0 + rng() * 36;
+    const r = 7.5 + rng() * 38;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
     if (Math.hypot(x, z - 23) < 4.5) continue;
@@ -590,9 +703,9 @@ export function buildArenaData(): ArenaData {
       x,
       y: getFloorHeight(x, z),
       z,
-      scaleX: 0.7 + rng() * 1.6,
-      scaleY: 0.5 + rng() * 0.95,
-      scaleZ: 0.7 + rng() * 1.4,
+      scaleX: 0.75 + rng() * 1.85,
+      scaleY: 0.55 + rng() * 1.05,
+      scaleZ: 0.75 + rng() * 1.6,
       rotation: rng() * Math.PI * 2,
     });
   }
@@ -647,8 +760,11 @@ export function buildArenaData(): ArenaData {
     bounceMushrooms,
     giftSpawns,
     forestTrees,
+    outerGiantTrees,
     mushrooms,
     ferns,
+    grassTufts,
+    fallenLogs,
     rocks,
   };
 }

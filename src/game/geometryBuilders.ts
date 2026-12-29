@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ARENA_TERRAIN_RADIUS, getFloorHeight } from './arenaLayout';
 import { getBridgeSurfaceY, sampleArcRamp } from './collision';
-import type { MaterialLibrary } from './materials';
+import { attachFresnelRim, type MaterialLibrary } from './materials';
 import type { ArcRamp, BounceMushroom, DiskPlatform, RibbonBridge } from './types';
 
 export interface ExplorerRig {
@@ -16,24 +16,26 @@ export interface ExplorerRig {
   dispose: () => void;
 }
 
-/** Sunlit misty forest sky dome with smooth horizon-to-zenith gradient. */
+/** Rich sunlit-to-deep-teal sky dome with soft drifting clouds, solar halo, and emerging night stars. */
 export function createSkyDome(): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(220, 28, 18);
+  const geo = new THREE.SphereGeometry(235, 36, 22);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x2a6978) },
-      midColor: { value: new THREE.Color(0x6ea89c) },
-      horizonColor: { value: new THREE.Color(0xcde2c3) },
-      sunDir: { value: new THREE.Vector3(0.35, 0.72, -0.58).normalize() },
-      sunColor: { value: new THREE.Color(0xffe6a8) },
+      topColor: { value: new THREE.Color(0x0f2429) },
+      midColor: { value: new THREE.Color(0x1f5c4d) },
+      horizonColor: { value: new THREE.Color(0xffe0a3) },
+      sunDir: { value: new THREE.Vector3(0.42, 0.72, 0.3).normalize() },
+      sunColor: { value: new THREE.Color(0xffe0a3) },
+      nightFactor: { value: 0.0 },
+      uTime: { value: 0.0 },
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vWorldDir;
       void main() {
         vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorldPos = normalize(world.xyz);
+        vWorldDir = normalize(world.xyz);
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
@@ -43,14 +45,63 @@ export function createSkyDome(): THREE.Mesh {
       uniform vec3 horizonColor;
       uniform vec3 sunDir;
       uniform vec3 sunColor;
-      varying vec3 vWorldPos;
+      uniform float nightFactor;
+      uniform float uTime;
+      varying vec3 vWorldDir;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(234.34, 435.345));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
       void main() {
-        float h = clamp(vWorldPos.y, -0.1, 1.0);
-        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.34, h));
-        col = mix(col, topColor, smoothstep(0.28, 0.92, h));
-        float sunGlow = pow(max(dot(vWorldPos, sunDir), 0.0), 18.0);
-        float sunCore = pow(max(dot(vWorldPos, sunDir), 0.0), 180.0);
-        col += sunColor * (sunGlow * 0.32 + sunCore * 0.65);
+        vec3 dir = normalize(vWorldDir);
+        float h = clamp(dir.y, -0.15, 1.0);
+        vec3 col = mix(horizonColor, midColor, smoothstep(-0.02, 0.32, h));
+        col = mix(col, topColor, smoothstep(0.24, 0.9, h));
+
+        // Warm horizon atmospheric glow band
+        float haze = exp(-abs(h - 0.02) * 7.5);
+        col = mix(col, horizonColor, haze * 0.25);
+
+        // Soft drifting wispy clouds above horizon
+        if (dir.y > 0.02) {
+          vec2 cloudUv = dir.xz / (dir.y + 0.28) * 1.35 + vec2(uTime * 0.008, uTime * 0.003);
+          float c = noise(cloudUv) * 0.6 + noise(cloudUv * 2.3 - uTime * 0.012) * 0.4;
+          float cloudMask = smoothstep(0.56, 0.86, c) * smoothstep(0.02, 0.22, dir.y);
+          vec3 cloudCol = mix(sunColor, vec3(0.95, 0.97, 1.0), 0.35) * (1.0 - nightFactor * 0.65);
+          col = mix(col, cloudCol, cloudMask * 0.26);
+        }
+
+        // Solar / Lunar disc and soft scattering halo
+        float cosTheta = max(dot(dir, normalize(sunDir)), 0.0);
+        float glow = pow(cosTheta, 14.0);
+        float core = pow(cosTheta, 190.0);
+        col += sunColor * (glow * 0.36 + core * 0.88);
+
+        // Twinkling stars fading in during Twilight & Moonlit phases
+        if (nightFactor > 0.02 && dir.y > 0.08) {
+          vec2 starGrid = floor(dir.xz / (dir.y + 0.15) * 48.0);
+          float s = hash21(starGrid);
+          if (s > 0.986) {
+            float twinkle = 0.65 + 0.35 * sin(uTime * 2.4 + s * 90.0);
+            float starFade = smoothstep(0.08, 0.35, dir.y) * nightFactor;
+            col += vec3(0.85, 0.96, 1.0) * twinkle * starFade * 0.85;
+          }
+        }
+
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -63,16 +114,18 @@ export function createSkyDome(): THREE.Mesh {
 
 /** Vertex-colored mossy forest bowl terrain extending smoothly into perimeter cliffs. */
 export function createTerrainMesh(mats: MaterialLibrary): THREE.Mesh {
-  const segs = 92;
+  const segs = 104;
   const geo = new THREE.PlaneGeometry(ARENA_TERRAIN_RADIUS * 2, ARENA_TERRAIN_RADIUS * 2, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
-  const cMoss = new THREE.Color(0x5d9456);
-  const cDeepMoss = new THREE.Color(0x3a6a44);
-  const cPath = new THREE.Color(0x9a8966);
-  const cCliff = new THREE.Color(0x566153);
+  const cShadow = new THREE.Color(0x0f2429);   // deep forest shadows in hollows & cliff bases
+  const cMidTeal = new THREE.Color(0x1f5c4d);  // rich teal-emerald mid moss
+  const cMidGreen = new THREE.Color(0x388e5a); // vibrant forest moss
+  const cSunTip = new THREE.Color(0x88c963);   // sunlit grassy hill crests
+  const cPath = new THREE.Color(0x8c7a56);     // warm earthen sunlit glade
+  const cCliff = new THREE.Color(0x173236);    // misty perimeter rock walls
   const cTmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -82,19 +135,27 @@ export function createTerrainMesh(mats: MaterialLibrary): THREE.Mesh {
     pos.setY(i, y);
 
     const r = Math.hypot(x, z);
-    const n = (Math.sin(x * 0.14) * Math.cos(z * 0.12) + 1) * 0.5;
-    cTmp.copy(cDeepMoss).lerp(cMoss, n);
+    const waveA = (Math.sin(x * 0.12) * Math.cos(z * 0.11) + 1) * 0.5;
+    const waveB = (Math.sin((x - z) * 0.08 + 1.3) + 1) * 0.5;
+    cTmp.copy(cMidTeal).lerp(cMidGreen, waveA);
+
+    // Sunken hollows deepen toward #0f2429; raised mounds & crests catch warm sunlit #88c963
+    if (y < 0.0) {
+      cTmp.lerp(cShadow, Math.min(0.62, Math.abs(y) * 0.42));
+    } else if (r < 36) {
+      cTmp.lerp(cSunTip, Math.min(0.46, y * 0.24 + waveB * 0.14));
+    }
 
     // Warm sunlit clearing ring beneath the Golden Tree and along spawn path
     const clearingBlend =
-      Math.max(0, 1 - Math.abs(r - 7.5) / 5.5) * 0.42 +
-      (Math.abs(x) < 4.5 && z > 2 && z < 26 ? (1 - Math.abs(x) / 4.5) * 0.45 : 0);
-    cTmp.lerp(cPath, Math.min(0.65, clearingBlend));
+      Math.max(0, 1 - Math.abs(r - 7.8) / 5.2) * 0.36 +
+      (Math.abs(x) < 4.5 && z > 2 && z < 26 ? (1 - Math.abs(x) / 4.5) * 0.38 : 0);
+    cTmp.lerp(cPath, Math.min(0.55, clearingBlend));
 
-    // Blend into mossy earthen cliff hues beyond playable bowl
-    if (r > 40) {
-      const cliffT = Math.min(1, (r - 40) / 26);
-      cTmp.lerp(cCliff, cliffT * 0.85);
+    // Blend smoothly into dark misty perimeter cliffs beyond playable bowl
+    if (r > 38) {
+      const cliffT = Math.min(1, (r - 38) / 28);
+      cTmp.lerp(cCliff, cliffT * 0.82);
     }
 
     colors[i * 3] = cTmp.r;
@@ -109,6 +170,103 @@ export function createTerrainMesh(mats: MaterialLibrary): THREE.Mesh {
   mesh.receiveShadow = true;
   mesh.castShadow = false;
   return mesh;
+}
+
+/**
+ * Build a tapered, organically curved tube geometry along any CatmullRomCurve3.
+ * Used for hero trunks, gnarled roots, and sprawling Tier 2 branches with zero straight cylinders.
+ */
+function createTaperedTubeGeometry(
+  curve: THREE.CatmullRomCurve3,
+  tubularSegments: number,
+  radiusStart: number,
+  radiusEnd: number,
+  radialSegments = 9,
+  flareBase = 0,
+): THREE.BufferGeometry {
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (let i = 0; i <= tubularSegments; i++) {
+    const t = i / tubularSegments;
+    curve.getPointAt(t, p);
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+    const flare = flareBase > 0 ? Math.pow(Math.max(0, 1 - t * 3.8), 2) * flareBase : 0;
+    const baseR = THREE.MathUtils.lerp(radiusStart, radiusEnd, t) + flare;
+
+    for (let j = 0; j <= radialSegments; j++) {
+      const v = (j / radialSegments) * Math.PI * 2;
+      const flute = flareBase > 0 ? 1 + Math.sin(v * 5 + t * 4.5) * 0.1 * Math.max(0, 1 - t * 1.6) : 1;
+      const r = baseR * flute;
+      const sin = Math.sin(v);
+      const cos = -Math.cos(v);
+      n.x = cos * N.x + sin * B.x;
+      n.y = cos * N.y + sin * B.y;
+      n.z = cos * N.z + sin * B.z;
+      n.normalize();
+      positions.push(p.x + r * n.x, p.y + r * n.y, p.z + r * n.z);
+      uvs.push(j / radialSegments, t * 3.2);
+    }
+  }
+
+  for (let i = 0; i < tubularSegments; i++) {
+    for (let j = 0; j < radialSegments; j++) {
+      const a = (radialSegments + 1) * i + j;
+      const b = (radialSegments + 1) * (i + 1) + j;
+      const c = (radialSegments + 1) * (i + 1) + (j + 1);
+      const d = (radialSegments + 1) * i + (j + 1);
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Displaced DodecahedronGeometry foliage blob with vertical warm-to-cool green vertex coloring. */
+function createLeafBlobGeometry(
+  seed: number,
+  colorLowHex: number,
+  colorHighHex: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.DodecahedronGeometry(1, 1);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const cLow = new THREE.Color(colorLowHex);
+  const cHigh = new THREE.Color(colorHighHex);
+  const cTmp = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const wobble =
+      1.0 +
+      Math.sin(x * 2.2 + seed) * 0.14 +
+      Math.cos(y * 2.6 + seed * 1.4) * 0.11 +
+      Math.sin(z * 2.1 - seed * 0.8) * 0.14;
+    const yFlatten = y < 0 ? 0.68 : 1.0;
+    pos.setXYZ(i, x * wobble, y * wobble * yFlatten, z * wobble);
+
+    const hT = THREE.MathUtils.clamp((y + 0.9) / 1.8, 0, 1);
+    cTmp.copy(cLow).lerp(cHigh, hT * hT * 0.92 + 0.08);
+    colors[i * 3] = cTmp.r;
+    colors[i * 3 + 1] = cTmp.g;
+    colors[i * 3 + 2] = cTmp.b;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export interface ExplorerPalette {
@@ -129,16 +287,23 @@ export function createExplorerCharacter(palette?: ExplorerPalette): ExplorerRig 
     return item;
   };
 
-  const tunicMat = track(new THREE.MeshStandardMaterial({ color: palette?.tunic ?? 0x3f7b65, roughness: 0.78, metalness: 0.02 }));
-  const pantsMat = track(new THREE.MeshStandardMaterial({ color: 0x484038, roughness: 0.86, metalness: 0.0 }));
+  const tunicMat = track(new THREE.MeshStandardMaterial({ color: palette?.tunic ?? 0x3f7b65, roughness: 0.72, metalness: 0.04 }));
+  const pantsMat = track(new THREE.MeshStandardMaterial({ color: 0x3d362f, roughness: 0.86, metalness: 0.0 }));
   const skinMat = track(new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.68, metalness: 0.0 }));
   const leatherMat = track(new THREE.MeshStandardMaterial({ color: 0x6b3e24, roughness: 0.64, metalness: 0.08 }));
-  const hatMat = track(new THREE.MeshStandardMaterial({ color: palette?.hat ?? 0x9b7245, roughness: 0.76, metalness: 0.0 }));
-  const scarfMat = track(new THREE.MeshStandardMaterial({ color: palette?.scarf ?? 0xd9613a, roughness: 0.88, metalness: 0.0 }));
-  const packMat = track(new THREE.MeshStandardMaterial({ color: palette?.pack ?? 0xb58143, roughness: 0.8, metalness: 0.0 }));
-  const bedrollMat = track(new THREE.MeshStandardMaterial({ color: 0x5c8b72, roughness: 0.9, metalness: 0.0 }));
+  const hatMat = track(new THREE.MeshStandardMaterial({ color: palette?.hat ?? 0x9b7245, roughness: 0.72, metalness: 0.04 }));
+  const scarfMat = track(new THREE.MeshStandardMaterial({ color: palette?.scarf ?? 0xd9613a, roughness: 0.82, metalness: 0.0 }));
+  const packMat = track(new THREE.MeshStandardMaterial({ color: palette?.pack ?? 0xb58143, roughness: 0.76, metalness: 0.02 }));
+  const bedrollMat = track(new THREE.MeshStandardMaterial({ color: 0x5c8b72, roughness: 0.88, metalness: 0.0 }));
   const brassMat = track(new THREE.MeshStandardMaterial({ color: 0xf0c14b, roughness: 0.24, metalness: 0.92 }));
   const eyeMat = track(new THREE.MeshStandardMaterial({ color: 0x1c1c20, roughness: 0.18, metalness: 0.1 }));
+
+  // Subtle Fresnel rim-light glow so player & rival explorers pop against deep teal shadows on small screens
+  const rimCol = palette ? 0x00f5d4 : 0xffbe76;
+  attachFresnelRim(tunicMat, rimCol, palette ? 0.52 : 0.72, 2.3);
+  attachFresnelRim(hatMat, rimCol, palette ? 0.44 : 0.65, 2.4);
+  attachFresnelRim(scarfMat, rimCol, palette ? 0.48 : 0.68, 2.2);
+  attachFresnelRim(packMat, rimCol, 0.36, 2.5);
 
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
@@ -291,7 +456,7 @@ export function createExplorerCharacter(palette?: ExplorerPalette): ExplorerRig 
   };
 }
 
-/** Grand centerpiece Golden Canopy Tree rising cleanly from the forest floor to above Tier 3. */
+/** Grand centerpiece Golden Canopy Tree built with a twisted tapered curved trunk and golden crown blobs. */
 export function createGoldenCrownTree(mats: MaterialLibrary): {
   group: THREE.Group;
   lanterns: THREE.Mesh[];
@@ -305,58 +470,98 @@ export function createGoldenCrownTree(mats: MaterialLibrary): {
     return g;
   };
 
-  // Massive fluted central trunk anchored slightly below Y=0 for seamless grounding
-  const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(1.72, 2.75, 31, 14, 6)), mats.goldBark);
-  trunk.position.y = 14.5;
+  // Sculpted twisted tapering trunk rising cleanly from inside the central mound up to the sunlit crown
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -1.2, 0),
+    new THREE.Vector3(0.32, 6.5, -0.25),
+    new THREE.Vector3(-0.38, 14.5, 0.3),
+    new THREE.Vector3(0.24, 22.8, -0.18),
+    new THREE.Vector3(0, 30.2, 0),
+  ]);
+  const trunk = new THREE.Mesh(
+    track(createTaperedTubeGeometry(trunkCurve, 26, 2.75, 1.55, 12, 0.95)),
+    mats.goldBark,
+  );
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   group.add(trunk);
 
-  // Flared root buttresses sweeping onto the mossy floor
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
+  // Flared tapering root buttresses sweeping organically over the raised central mound
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.14;
+    const swirl = a + 0.22 * (i % 2 === 0 ? 1 : -1);
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * 1.9, 6.2, Math.sin(a) * 1.9),
-      new THREE.Vector3(Math.cos(a) * 3.8, 2.4, Math.sin(a) * 3.8),
-      new THREE.Vector3(Math.cos(a) * 6.0, -0.45, Math.sin(a) * 6.0),
+      new THREE.Vector3(Math.cos(a) * 1.4, 7.2, Math.sin(a) * 1.4),
+      new THREE.Vector3(Math.cos(swirl) * 3.9, 3.0, Math.sin(swirl) * 3.9),
+      new THREE.Vector3(Math.cos(a) * 6.8, 0.35, Math.sin(a) * 6.8),
+      new THREE.Vector3(Math.cos(a) * 8.4, -0.8, Math.sin(a) * 8.4),
     ]);
-    const rootMesh = new THREE.Mesh(track(new THREE.TubeGeometry(curve, 10, 0.65, 7, false)), mats.goldBark);
+    const rootMesh = new THREE.Mesh(
+      track(createTaperedTubeGeometry(curve, 12, 0.95, 0.22, 8)),
+      mats.goldBark,
+    );
     rootMesh.castShadow = true;
     rootMesh.receiveShadow = true;
     group.add(rootMesh);
   }
 
+  // Sprawling Tier 2 mid-height framing branches wrapping outward toward the Canopy ring
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const midBranch = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(a) * 1.5, 11.4, Math.sin(a) * 1.5),
+      new THREE.Vector3(Math.cos(a) * 4.8, 10.6, Math.sin(a) * 4.8),
+      new THREE.Vector3(Math.cos(a + 0.16) * 8.4, 12.2, Math.sin(a + 0.16) * 8.4),
+    ]);
+    const mb = new THREE.Mesh(
+      track(createTaperedTubeGeometry(midBranch, 10, 0.56, 0.16, 7)),
+      mats.goldBark,
+    );
+    mb.castShadow = true;
+    group.add(mb);
+  }
+
   // Glowing golden sap rings wrapping trunk at key sightline elevations
   [10.2, 21.8, 27.6].forEach((ry, idx) => {
-    const rr = 2.45 - idx * 0.3;
-    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(rr, 0.14, 8, 28)), mats.goldGlow);
+    const rr = 2.48 - idx * 0.32;
+    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(rr, 0.13, 8, 30)), mats.goldGlow);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = ry;
     group.add(ring);
   });
 
-  // Sweeping golden boughs framing the Sunlit Crown above Tier 3
-  const foliageGeo = track(new THREE.IcosahedronGeometry(1, 1));
+  // Sweeping golden boughs with tapering curves & displaced Dodecahedron foliage blobs
+  const goldBlobGeo = track(createLeafBlobGeometry(1.7, 0xd88c00, 0xffe0a3));
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + 0.18;
-    const endR = 9.5 + (i % 2) * 2.8;
-    const endY = 31.0 + (i % 3) * 1.8;
+    const endR = 9.8 + (i % 2) * 3.1;
+    const endY = 31.2 + (i % 3) * 1.9;
+    const bendA = a + (i % 2 === 0 ? 0.18 : -0.18);
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * 1.3, 25.5, Math.sin(a) * 1.3),
-      new THREE.Vector3(Math.cos(a) * (endR * 0.52), 29.8, Math.sin(a) * (endR * 0.52)),
+      new THREE.Vector3(Math.cos(a) * 1.25, 25.0, Math.sin(a) * 1.25),
+      new THREE.Vector3(Math.cos(bendA) * (endR * 0.52), 29.6, Math.sin(bendA) * (endR * 0.52)),
       new THREE.Vector3(Math.cos(a) * endR, endY, Math.sin(a) * endR),
     ]);
-    const bough = new THREE.Mesh(track(new THREE.TubeGeometry(curve, 10, 0.48, 7, false)), mats.goldBark);
+    const bough = new THREE.Mesh(
+      track(createTaperedTubeGeometry(curve, 12, 0.68, 0.18, 7)),
+      mats.goldBark,
+    );
     bough.castShadow = true;
     group.add(bough);
 
-    // Golden leaf cluster atop each bough
-    const puff = new THREE.Mesh(foliageGeo, mats.foliageGold);
-    puff.position.set(Math.cos(a) * endR, endY + 1.4, Math.sin(a) * endR);
-    puff.scale.set(4.8, 2.5, 4.4);
-    puff.rotation.y = a;
-    puff.castShadow = true;
-    group.add(puff);
+    // Multi-blob golden crown cluster atop each bough
+    const puffMain = new THREE.Mesh(goldBlobGeo, mats.foliageGold);
+    puffMain.position.set(Math.cos(a) * endR, endY + 1.2, Math.sin(a) * endR);
+    puffMain.scale.set(4.9, 2.7, 4.5);
+    puffMain.rotation.set(0.08 * (i % 3), a, -0.06);
+    puffMain.castShadow = true;
+    group.add(puffMain);
+
+    const puffSub = new THREE.Mesh(goldBlobGeo, mats.foliageGold);
+    puffSub.position.set(Math.cos(bendA) * (endR * 0.72), endY + 2.5, Math.sin(bendA) * (endR * 0.72));
+    puffSub.scale.set(3.2, 1.9, 3.0);
+    puffSub.rotation.y = a + 1.1;
+    group.add(puffSub);
 
     // Hanging golden lantern pod for crisp vertical visibility from Tier 1 & 2
     const pod = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.45, 0)), mats.goldGlow);
@@ -367,24 +572,25 @@ export function createGoldenCrownTree(mats: MaterialLibrary): {
 
   // Grand central golden crown dome tufts
   const crownTufts: [number, number, number, number, number][] = [
-    [0, 35.8, 0, 7.6, 4.0],
-    [4.4, 34.0, 2.6, 5.2, 3.0],
-    [-4.6, 33.8, 2.0, 5.0, 2.9],
-    [1.2, 34.2, -4.8, 5.4, 3.0],
-    [-2.4, 33.6, -4.0, 4.8, 2.7],
+    [0, 36.2, 0, 8.2, 4.3],
+    [4.6, 34.4, 2.8, 5.4, 3.2],
+    [-4.8, 34.1, 2.2, 5.2, 3.1],
+    [1.4, 34.6, -5.0, 5.6, 3.2],
+    [-2.6, 33.9, -4.2, 4.9, 2.8],
   ];
-  crownTufts.forEach(([x, y, z, sx, sy]) => {
-    const puff = new THREE.Mesh(foliageGeo, mats.foliageGold);
+  crownTufts.forEach(([x, y, z, sx, sy], idx) => {
+    const puff = new THREE.Mesh(goldBlobGeo, mats.foliageGold);
     puff.position.set(x, y, z);
     puff.scale.set(sx, sy, sx * 0.92);
+    puff.rotation.y = idx * 1.3;
     puff.castShadow = true;
     group.add(puff);
   });
 
   // Gilded finial crown ring hovering gently above sanctuary
-  const halo = new THREE.Mesh(track(new THREE.TorusGeometry(4.2, 0.16, 10, 40)), mats.goldTrim);
+  const halo = new THREE.Mesh(track(new THREE.TorusGeometry(4.3, 0.16, 10, 42)), mats.goldTrim);
   halo.rotation.x = Math.PI / 2;
-  halo.position.y = 29.0;
+  halo.position.y = 29.1;
   group.add(halo);
 
   return {
@@ -394,7 +600,7 @@ export function createGoldenCrownTree(mats: MaterialLibrary): {
   };
 }
 
-/** Towering ancient support tree holding up the Canopy and outer Crown sightlines. */
+/** Towering ancient support tree with twisted tapered curved trunk, sprawling Tier 2 branches, and lush blobs. */
 export function createSupportTree(
   x: number,
   z: number,
@@ -413,60 +619,93 @@ export function createSupportTree(
     return g;
   };
 
+  const inwardAngle = Math.atan2(-z, -x);
+  const perpX = -Math.sin(inwardAngle);
+  const perpZ = Math.cos(inwardAngle);
+  const inX = Math.cos(inwardAngle);
+  const inZ = Math.sin(inwardAngle);
+
+  // Curved organic trunk leaning gently inward to cradle the Canopy bowl
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -1.8, 0),
+    new THREE.Vector3(inX * 0.4 + perpX * 0.45, height * 0.28, inZ * 0.4 + perpZ * 0.45),
+    new THREE.Vector3(inX * 0.9 - perpX * 0.35, height * 0.62, inZ * 0.9 - perpZ * 0.35),
+    new THREE.Vector3(inX * 0.55, height + 1.2, inZ * 0.55),
+  ]);
   const trunk = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(radiusTop, radiusBottom, height + 2, 10, 4)),
+    track(createTaperedTubeGeometry(trunkCurve, 20, radiusBottom * 1.06, radiusTop * 0.88, 10, 0.72)),
     mats.bark,
   );
-  trunk.position.y = (height - 2) * 0.5;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   group.add(trunk);
 
-  // Flared roots hugging uneven floor
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.atan2(z, x);
+  // Flared tapering roots hugging the raised root mound
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + Math.atan2(z, x);
     const rootCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * radiusBottom * 0.65, 3.8, Math.sin(a) * radiusBottom * 0.65),
-      new THREE.Vector3(Math.cos(a) * (radiusBottom + 1.5), 1.0, Math.sin(a) * (radiusBottom + 1.5)),
-      new THREE.Vector3(Math.cos(a) * (radiusBottom + 2.6), -0.9, Math.sin(a) * (radiusBottom + 2.6)),
+      new THREE.Vector3(Math.cos(a) * radiusBottom * 0.55, 4.6, Math.sin(a) * radiusBottom * 0.55),
+      new THREE.Vector3(Math.cos(a) * (radiusBottom + 1.4), 1.6, Math.sin(a) * (radiusBottom + 1.4)),
+      new THREE.Vector3(Math.cos(a) * (radiusBottom + 3.2), -0.45, Math.sin(a) * (radiusBottom + 3.2)),
+      new THREE.Vector3(Math.cos(a) * (radiusBottom + 4.4), -1.6, Math.sin(a) * (radiusBottom + 4.4)),
     ]);
-    const rMesh = new THREE.Mesh(track(new THREE.TubeGeometry(rootCurve, 7, 0.38, 6, false)), mats.bark);
+    const rMesh = new THREE.Mesh(
+      track(createTaperedTubeGeometry(rootCurve, 9, 0.68, 0.16, 7)),
+      mats.bark,
+    );
     rMesh.castShadow = true;
+    rMesh.receiveShadow = true;
     group.add(rMesh);
   }
 
-  // Lush low-poly tiered canopy crown high above Tier 3 framing the bowl
-  const puffMat = new THREE.MeshStandardMaterial({
-    color: 0x3b7a4f,
-    roughness: 0.85,
-    metalness: 0.0,
-    flatShading: true,
+  // Two sweeping Tier 2 cradle limbs arching sideways & inward for dramatic silhouette framing
+  [-1, 1].forEach((side) => {
+    const sAng = inwardAngle + side * 0.68;
+    const tier2Y = 12 - baseY;
+    const limb = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(inX * 0.35, tier2Y - 1.2, inZ * 0.35),
+      new THREE.Vector3(Math.cos(sAng) * 4.2, tier2Y + 0.6, Math.sin(sAng) * 4.2),
+      new THREE.Vector3(Math.cos(sAng + side * 0.15) * 7.6, tier2Y + 2.4, Math.sin(sAng + side * 0.15) * 7.6),
+    ]);
+    const lMesh = new THREE.Mesh(
+      track(createTaperedTubeGeometry(limb, 9, 0.52, 0.14, 6)),
+      mats.bark,
+    );
+    lMesh.castShadow = true;
+    group.add(lMesh);
   });
-  const puffGeo = track(new THREE.IcosahedronGeometry(1, 1));
-  const offsets: [number, number, number, number, number][] = [
-    [0, height + 1.8, 0, 6.2, 3.0],
-    [2.8, height + 0.6, 1.5, 4.1, 2.2],
-    [-2.5, height + 0.9, -1.8, 3.9, 2.1],
+
+  // High crown boughs + displaced DodecahedronGeometry foliage blobs in warm-to-cool greens
+  const blobCool = track(createLeafBlobGeometry(x * 0.17 + z * 0.13, 0x0f2429, 0x388e5a));
+  const blobWarm = track(createLeafBlobGeometry(x * 0.23 - z * 0.19, 0x1f5c4d, 0x88c963));
+
+  const clusters: [number, number, number, number, number, boolean][] = [
+    [inX * 0.6, height + 2.2, inZ * 0.6, 6.8, 3.3, false],
+    [inX * 3.4 + perpX * 2.2, height + 0.9, inZ * 3.4 + perpZ * 2.2, 4.7, 2.5, true],
+    [inX * 2.1 - perpX * 2.8, height + 1.3, inZ * 2.1 - perpZ * 2.8, 4.4, 2.4, true],
+    [-inX * 2.2 + perpX * 1.4, height + 0.2, -inZ * 2.2 + perpZ * 1.4, 4.1, 2.2, false],
+    [inX * 1.2, height + 4.4, inZ * 1.2, 4.0, 2.3, true],
   ];
-  offsets.forEach(([ox, oy, oz, sx, sy]) => {
-    const puff = new THREE.Mesh(puffGeo, puffMat);
+  clusters.forEach(([ox, oy, oz, sx, sy, warm], idx) => {
+    const puff = new THREE.Mesh(warm ? blobWarm : blobCool, mats.foliageHero);
     puff.position.set(ox, oy, oz);
     puff.scale.set(sx, sy, sx * 0.9);
+    puff.rotation.set(0.06 * (idx % 2), idx * 1.15, -0.05);
     puff.castShadow = true;
+    puff.receiveShadow = true;
     group.add(puff);
   });
 
-  // Glowing emerald vertical bark beacon band at Tier 2 elevation
-  const band = new THREE.Mesh(track(new THREE.TorusGeometry(radiusTop + 0.45, 0.1, 6, 20)), mats.emeraldGlow);
+  // Glowing cyan vertical bark beacon band at Tier 2 elevation
+  const band = new THREE.Mesh(track(new THREE.TorusGeometry(radiusTop + 0.52, 0.1, 8, 22)), mats.emeraldGlow);
   band.rotation.x = Math.PI / 2;
-  band.position.y = 12 - baseY - 0.15;
+  band.position.set(inX * 0.65, 12 - baseY - 0.15, inZ * 0.65);
   group.add(band);
 
   return {
     group,
     dispose: () => {
       geos.forEach((g) => g.dispose());
-      puffMat.dispose();
     },
   };
 }
@@ -853,34 +1092,84 @@ export function createBounceMushroomMesh(m: BounceMushroom, mats: MaterialLibrar
   };
 }
 
-/** Soft translucent sunlit god-ray shafts cascading from the Sunlit Crown into the mossy bowl. */
-export function createGodRays(): { group: THREE.Group; dispose: () => void } {
+/**
+ * 8 tall semi-transparent volumetric "god ray" light shafts slanting through the canopy.
+ * Custom additive shader fades both ends vertically AND edges smoothly by view-normal Fresnel
+ * so shafts read like true sunlit mist beams with zero hard cone edges.
+ */
+export function createGodRays(): {
+  group: THREE.Group;
+  uniforms: {
+    uColor: { value: THREE.Color };
+    uOpacity: { value: number };
+    uTime: { value: number };
+  };
+  dispose: () => void;
+} {
   const group = new THREE.Group();
-  const geo = new THREE.CylinderGeometry(1.4, 5.2, 34, 14, 1, true);
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xffe8a6,
+  const geo = new THREE.CylinderGeometry(1.15, 5.4, 42, 16, 1, true);
+  const uniforms = {
+    uColor: { value: new THREE.Color(0xffe89e) },
+    uOpacity: { value: 0.14 },
+    uTime: { value: 0.0 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
     transparent: true,
-    opacity: 0.075,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        float fresnel = pow(abs(dot(vNormalView, vViewDir)), 2.2);
+        float verticalFade = smoothstep(0.0, 0.24, vUv.y) * smoothstep(1.0, 0.66, vUv.y);
+        float shimmer = 0.85 + 0.15 * sin(uTime * 0.6 + vUv.x * 12.566);
+        float alpha = fresnel * verticalFade * shimmer * uOpacity;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
   });
 
-  const shafts: [number, number, number, number, number][] = [
-    [-7.5, 17, 4.5, 0.14, 0.1],
-    [8.2, 17.5, -3.5, -0.12, -0.08],
-    [1.5, 18, 8.8, 0.1, -0.12],
-    [-4.2, 17.8, -8.4, -0.08, 0.14],
+  const shafts: [number, number, number, number, number, number][] = [
+    [-9.5, 18.5, 6.2, 0.18, 0.16, 1.08],
+    [10.2, 19.0, -4.5, 0.16, 0.21, 0.96],
+    [2.8, 19.5, 10.6, 0.19, 0.14, 1.15],
+    [-5.8, 18.8, -10.8, 0.15, 0.2, 1.02],
+    [14.8, 18.0, 8.8, 0.17, 0.18, 0.88],
+    [-15.2, 18.2, -3.2, 0.2, 0.15, 0.92],
+    [5.6, 20.0, -14.2, 0.16, 0.19, 1.06],
+    [-3.4, 20.5, 1.8, 0.14, 0.17, 1.2],
   ];
-  shafts.forEach(([x, y, z, rx, rz]) => {
+  shafts.forEach(([x, y, z, rx, rz, scale], idx) => {
     const ray = new THREE.Mesh(geo, mat);
     ray.position.set(x, y, z);
-    ray.rotation.set(rx, 0, rz);
+    ray.rotation.set(rx, idx * 0.45, rz);
+    ray.scale.set(scale, 1, scale);
+    ray.renderOrder = 2;
     group.add(ray);
   });
 
   return {
     group,
+    uniforms,
     dispose: () => {
       geo.dispose();
       mat.dispose();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { attachFresnelRim } from './materials';
 import type { GiftKind } from './types';
 
 export interface GiftMeshRig {
@@ -34,17 +35,18 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
   let accentColor = 0xffb84d;
 
   if (kind === 'acorn') {
-    accentColor = 0xffb347;
+    accentColor = 0xffb703;
     const nutMat = track(
       new THREE.MeshPhysicalMaterial({
         color: 0xe68a24,
         emissive: 0x6b3200,
-        emissiveIntensity: 0.45,
-        roughness: 0.32,
+        emissiveIntensity: 0.48,
+        roughness: 0.3,
         metalness: 0.12,
         clearcoat: 0.65,
       }),
     );
+    attachFresnelRim(nutMat, 0xffbe76, 0.85, 2.2);
     const capMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x5c3820,
@@ -93,18 +95,19 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     band.position.y = 1.04;
     body.add(band);
   } else if (kind === 'prism') {
-    accentColor = 0x3ef2ff;
+    accentColor = 0x00f5d4;
     const crystalMat = track(
       new THREE.MeshPhysicalMaterial({
-        color: 0x36e6f5,
-        emissive: 0x0b7f96,
-        emissiveIntensity: 0.72,
+        color: 0x00f5d4,
+        emissive: 0x00a896,
+        emissiveIntensity: 0.92,
         roughness: 0.14,
         metalness: 0.28,
         clearcoat: 0.9,
         flatShading: true,
       }),
     );
+    attachFresnelRim(crystalMat, 0x9efcf0, 1.05, 2.1);
     const coreMat = track(new THREE.MeshBasicMaterial({ color: 0xc2fbff }));
     const brassMat = track(
       new THREE.MeshStandardMaterial({ color: 0xebd18c, roughness: 0.25, metalness: 0.9 }),
@@ -141,6 +144,7 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     const goldMat = track(
       new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.25, metalness: 0.9 }),
     );
+    attachFresnelRim(goldMat, 0xffbe76, 0.95, 2.2);
     const flameMat = track(new THREE.MeshBasicMaterial({ color: 0xfff0a8 }));
 
     // Static arched shepherd-hook stand anchored flush at y = 0
@@ -183,8 +187,8 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     candle.position.y = -0.72;
     body.add(candle);
   } else {
-    // Coiled Totem: dark obsidian monolith with vivid purple rune rings + gold spark shards
-    accentColor = 0xb55cff;
+    // Coiled Totem: dark obsidian monolith with vivid mystic violet rune coils + amber sparks
+    accentColor = 0xb5179e;
     const obsidianMat = track(
       new THREE.MeshPhysicalMaterial({
         color: 0x1a1524,
@@ -194,12 +198,13 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
         flatShading: true,
       }),
     );
+    attachFresnelRim(obsidianMat, 0xb5179e, 1.15, 2.1);
     const purpleGlowMat = track(
       new THREE.MeshStandardMaterial({
-        color: 0xc87eff,
-        emissive: 0x9b2cff,
-        emissiveIntensity: 1.5,
-        roughness: 0.25,
+        color: 0xdc44c7,
+        emissive: 0xb5179e,
+        emissiveIntensity: 1.58,
+        roughness: 0.22,
       }),
     );
     const goldMat = track(
@@ -304,17 +309,18 @@ export function createSpiritVineLadder(height: number): {
 
   const vineMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x3ef0b4,
-      emissive: 0x16b888,
-      emissiveIntensity: 1.25,
-      roughness: 0.35,
+      color: 0x00f5d4,
+      emissive: 0x00f5d4,
+      emissiveIntensity: 1.48,
+      roughness: 0.28,
     }),
   );
+  attachFresnelRim(vineMat, 0xbafff5, 1.1, 2.0);
   const coreMat = track(
     new THREE.MeshBasicMaterial({
-      color: 0x7efce8,
+      color: 0x00f5d4,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.24,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
@@ -382,12 +388,13 @@ export function createAmbushSerpent(isAlpha: boolean): {
     new THREE.MeshPhysicalMaterial({
       color: scaleColor,
       emissive: isAlpha ? 0x3b0859 : 0x0d3d20,
-      emissiveIntensity: 0.75,
-      roughness: 0.28,
+      emissiveIntensity: 0.82,
+      roughness: 0.26,
       metalness: 0.22,
       clearcoat: 0.65,
     }),
   );
+  attachFresnelRim(bodyMat, glowColor, 1.2, 2.1);
   const eyeMat = track(new THREE.MeshBasicMaterial({ color: glowColor }));
   const fangMat = track(new THREE.MeshStandardMaterial({ color: 0xfff8e7, roughness: 0.2 }));
   const tongueMat = track(new THREE.MeshBasicMaterial({ color: 0xff3b5c }));
@@ -491,9 +498,9 @@ export function createCollectibleOrbMesh(): {
 } {
   const group = new THREE.Group();
   const sphereGeo = new THREE.SphereGeometry(0.28, 12, 10);
-  const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffea85 });
+  const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffe0a3 });
   const ringGeo = new THREE.TorusGeometry(0.4, 0.035, 6, 18);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x56f5c8 });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
 
   const sphere = new THREE.Mesh(sphereGeo, sphereMat);
   const ring = new THREE.Mesh(ringGeo, ringMat);

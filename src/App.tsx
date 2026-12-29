@@ -7,6 +7,7 @@ import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/Engine';
 import type {
   EmoteId,
+  GraphicsQuality,
   HudSnapshot,
   MatchDurationMode,
   TierId,
@@ -25,11 +26,15 @@ const INITIAL_HUD: HudSnapshot = {
   elevation: 0,
   stamina: 100,
   score: 0,
+  fps: 60,
   isSprinting: false,
   isGrounded: true,
   isExhausted: false,
   isStunned: false,
   isOnLadder: false,
+  isInspecting: false,
+  isTransitioning: false,
+  goldenFlash: 0,
   hasMongooseCharm: false,
   decoyCount: 0,
   leaderboard: [],
@@ -47,6 +52,24 @@ function detectInitialTouchMode(): boolean {
   return coarse || (hasTouch && window.innerWidth <= 900);
 }
 
+function readStoredQuality(): GraphicsQuality {
+  if (typeof window === 'undefined') return 'high';
+  try {
+    return window.localStorage.getItem('cc_quality') === 'low' ? 'low' : 'high';
+  } catch {
+    return 'high';
+  }
+}
+
+function readStoredShowFps(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('cc_show_fps') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -55,6 +78,8 @@ export default function App() {
   const [durationMode, setDurationMode] = useState<MatchDurationMode>('standard');
   const [botCount, setBotCount] = useState<number>(4);
   const [muted, setMuted] = useState(false);
+  const [quality, setQuality] = useState<GraphicsQuality>(readStoredQuality);
+  const [showFps, setShowFps] = useState<boolean>(readStoredShowFps);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(detectInitialTouchMode);
   const [contextLost, setContextLost] = useState(false);
 
@@ -66,6 +91,7 @@ export default function App() {
       mount,
       (snapshot) => setHud(snapshot),
       (lost) => setContextLost(lost),
+      readStoredQuality(),
     );
     engineRef.current = engine;
 
@@ -101,6 +127,28 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeQuality = useCallback((next: GraphicsQuality) => {
+    setQuality(next);
+    engineRef.current?.setQuality(next);
+    try {
+      window.localStorage.setItem('cc_quality', next);
+    } catch {
+      // Ignore storage restrictions in private WebViews
+    }
+  }, []);
+
+  const handleToggleShowFps = useCallback(() => {
+    setShowFps((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('cc_show_fps', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
   const handleSelectTier = useCallback((tier: TierId) => {
     engineRef.current?.teleportToTier(tier);
   }, []);
@@ -126,13 +174,29 @@ export default function App() {
   }, []);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0e1b17]">
+    <main className="relative h-[100dvh] w-screen overflow-hidden bg-[#0d2b36]">
       {/* Dedicated isolated WebGL canvas host */}
       <div
         ref={canvasMountRef}
         className="game-canvas-host absolute inset-0 h-full w-full"
         aria-label="Canopy Climb 3D Forest Arena"
       />
+
+      {/* Subtle radial cinematic vignette framing the center view */}
+      <div className="cinematic-vignette absolute inset-0 z-[2]" aria-hidden="true" />
+
+      {/* Soft golden landing flash when arriving atop a Spirit Vine */}
+      {hud.goldenFlash > 0.01 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-[6]"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(255, 224, 163, 0.55) 0%, rgba(255, 190, 118, 0.22) 55%, transparent 88%)',
+            opacity: hud.goldenFlash,
+          }}
+          aria-hidden="true"
+        />
+      )}
 
       {/* Start Menu over live orbiting 3D forest */}
       {hud.matchState === 'menu' && (
@@ -152,8 +216,12 @@ export default function App() {
             hud={hud}
             muted={muted}
             showTouchControls={showTouchControls}
+            quality={quality}
+            showFps={showFps}
             onToggleMute={handleToggleMute}
             onToggleTouchControls={handleToggleTouchControls}
+            onChangeQuality={handleChangeQuality}
+            onToggleShowFps={handleToggleShowFps}
             onSelectTier={handleSelectTier}
             onUseDecoy={handleUseDecoy}
             onTriggerEmote={handleTriggerEmote}
@@ -182,6 +250,19 @@ export default function App() {
         />
       )}
 
+      {/* Optional lightweight FPS Counter */}
+      {showFps && (
+        <div
+          className="pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded border border-white/15 bg-[#08171b]/76 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums shadow"
+          style={{
+            top: 'max(3.55rem, calc(env(safe-area-inset-top) + 3.05rem))',
+            color: hud.fps >= 50 ? '#00f5d4' : hud.fps >= 30 ? '#ffbe76' : '#ff7b7b',
+          }}
+        >
+          {hud.fps} FPS
+        </div>
+      )}
+
       {/* Graceful WebGL context loss fallback */}
       {contextLost && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c1a15]/92 p-6 text-center">
@@ -190,8 +271,15 @@ export default function App() {
               Graphics context paused
             </h1>
             <p className="mt-2 text-sm text-[#b4c9bc]">
-              Your browser temporarily paused the 3D view. Refresh the page if it does not resume automatically.
+              Your device temporarily reclaimed graphics memory. Tap below to reload if it does not resume automatically.
             </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 cursor-pointer rounded-lg border border-[#00f5d4]/45 bg-[#00f5d4]/18 px-4 py-2 text-xs font-bold text-[#d2fff6] transition-colors hover:bg-[#00f5d4]/28"
+            >
+              Reload Game
+            </button>
           </div>
         </div>
       )}
