@@ -176,9 +176,9 @@ export function createMaterialLibrary(textures: ProceduralTextures): MaterialLib
   const bark = new THREE.MeshStandardMaterial({
     map: textures.bark,
     bumpMap: textures.barkBump,
-    bumpScale: 0.36,
+    bumpScale: 0.14,
     color: 0xa68970,
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
   });
 
@@ -309,20 +309,21 @@ export function createMaterialLibrary(textures: ProceduralTextures): MaterialLib
   });
 
   const fern = new THREE.MeshStandardMaterial({
-    color: 0xffffff, // tinted via InstancedMesh setColorAt
-    roughness: 0.72,
-    metalness: 0.02,
+    color: 0x1e4d3b, // deep moss green base blended with subtle InstancedMesh variation
+    roughness: 0.84,
+    metalness: 0.01,
     side: THREE.DoubleSide,
   });
-  attachWindAndSubsurface(fern, windTimeUniform, 0.09, 1.85, 0x88c963, 0.18);
+  attachWindAndSubsurface(fern, windTimeUniform, 0.06, 1.65, 0x2d6b4f, 0.06);
 
   const grass = new THREE.MeshStandardMaterial({
-    color: 0xffffff, // tinted via InstancedMesh setColorAt
-    roughness: 0.68,
-    metalness: 0.02,
+    color: 0xffffff, // blended with moss-base vertex colors + InstancedMesh color
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachWindAndSubsurface(grass, windTimeUniform, 0.14, 2.35, 0x88c963, 0.2);
+  attachWindAndSubsurface(grass, windTimeUniform, 0.09, 1.95, 0x2d6b4f, 0.04);
 
   const logMoss = new THREE.MeshStandardMaterial({
     map: textures.bark,

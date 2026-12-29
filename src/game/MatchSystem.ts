@@ -12,11 +12,11 @@ export interface BotProfile {
 }
 
 export const BOT_ROSTER: BotProfile[] = [
-  { id: 'bot-1', name: 'Coral Fox', colorCss: '#ff7d66', tunic: 0xc4513d, scarf: 0xffd166, hat: 0x6b3f2b, pack: 0x8f5b3c },
-  { id: 'bot-2', name: 'Cobalt Jay', colorCss: '#60b5ff', tunic: 0x356ea8, scarf: 0x9de6ff, hat: 0x454e63, pack: 0x64789c },
-  { id: 'bot-3', name: 'Amber Moth', colorCss: '#ffc857', tunic: 0xb88628, scarf: 0xfff0b3, hat: 0x694d2e, pack: 0x9e7130 },
-  { id: 'bot-4', name: 'Berry Lynx', colorCss: '#e879c8', tunic: 0x913b78, scarf: 0xffc2eb, hat: 0x4f3045, pack: 0x733a61 },
-  { id: 'bot-5', name: 'Slate Hare', colorCss: '#9cd9cf', tunic: 0x4e7570, scarf: 0xffa67a, hat: 0x3c4a4a, pack: 0x5d7a76 },
+  { id: 'bot-1', name: 'Coral Fox', colorCss: '#ff6f59', tunic: 0xd94f48, scarf: 0xff8a7a, hat: 0xc2aa88, pack: 0x9c7f60 },
+  { id: 'bot-2', name: 'Cobalt Jay', colorCss: '#4da8ff', tunic: 0x267be0, scarf: 0x7ac4ff, hat: 0xc4b092, pack: 0x8f7e6a },
+  { id: 'bot-3', name: 'Amber Moth', colorCss: '#ffd166', tunic: 0xd99b18, scarf: 0xffe47a, hat: 0xb89a72, pack: 0x8c6d4c },
+  { id: 'bot-4', name: 'Plum Lynx', colorCss: '#c87de8', tunic: 0x8e3fb0, scarf: 0xd89ef0, hat: 0xc2a988, pack: 0x8a7568 },
+  { id: 'bot-5', name: 'Teal Hare', colorCss: '#38e8d2', tunic: 0x169e8a, scarf: 0x66f5e0, hat: 0xc4b090, pack: 0x877b68 },
 ];
 
 export const EMOTE_TEXT: Record<EmoteId, string> = {
@@ -51,27 +51,27 @@ export interface PhaseLightingPreset {
 
 export const PHASE_PRESETS: Record<MatchPhase, PhaseLightingPreset> = {
   dawn: {
-    topColor: new THREE.Color(0x0d2b36),      // deep emerald/teal zenith shadow
-    midColor: new THREE.Color(0x1f5c52),      // rich teal-emerald mid sky
-    horizonColor: new THREE.Color(0xffbe76),  // warm amber Golden Hour horizon
-    fogColor: new THREE.Color(0x183c42),      // atmospheric deep teal mist
-    fogDensity: 0.0082,
-    sunColor: new THREE.Color(0xffbe76),      // low-angle warm amber sunlight
-    sunIntensity: 2.85,
-    sunPos: new THREE.Vector3(48, 26, 22),    // low-angle dramatic long shadows
-    hemiSky: new THREE.Color(0xffd394),       // warm golden sky bounce
-    hemiGround: new THREE.Color(0x0d2b36),    // deep teal ground shadow bounce
-    hemiIntensity: 1.08,
-    rimColor: new THREE.Color(0x00f5d4),      // crisp cyan rim separation
-    rimIntensity: 0.92,
-    crownLightIntensity: 68,
-    canopyLightIntensity: 38,
-    godRayColor: new THREE.Color(0xffbe76),
-    godRayOpacity: 0.19,
+    topColor: new THREE.Color(0x528276),      // airy sunlit sage-teal sky
+    midColor: new THREE.Color(0x88b39c),      // soft luminous golden-sage canopy haze
+    horizonColor: new THREE.Color(0xffdca0),  // warm sky gold mist at horizon
+    fogColor: new THREE.Color(0x6d9a86),      // bright atmospheric golden-sage fog
+    fogDensity: 0.0085,
+    sunColor: new THREE.Color(0xffe0a3),      // soft warm golden sunlight
+    sunIntensity: 2.35,
+    sunPos: new THREE.Vector3(44, 34, 24),
+    hemiSky: new THREE.Color(0xffefd0),       // warm sunlit sky fill
+    hemiGround: new THREE.Color(0x3a5f49),    // clean mossy forest bounce (no black mud)
+    hemiIntensity: 1.25,
+    rimColor: new THREE.Color(0xffdca0),      // subtle warm sunlit rim
+    rimIntensity: 0.42,
+    crownLightIntensity: 56,
+    canopyLightIntensity: 28,
+    godRayColor: new THREE.Color(0xffdca0),
+    godRayOpacity: 0.24,
     nightFactor: 0.0,
-    particleColorA: new THREE.Color(0xffbe76), // warm drifting fireflies / pollen
-    particleColorB: new THREE.Color(0xffe6a3), // sunlit golden motes
-    particleOpacity: 0.9,
+    particleColorA: new THREE.Color(0xffdf99), // warm drifting pollen motes
+    particleColorB: new THREE.Color(0xfff4d4), // sunlit dust
+    particleOpacity: 0.78,
   },
   twilight: {
     topColor: new THREE.Color(0x1c1438),

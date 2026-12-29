@@ -1,5 +1,5 @@
 import { Crown, Eye, Gift } from 'lucide-react';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type {
   FloatingPopup,
   NameplateInfo,
@@ -32,6 +32,16 @@ export function GiftOverlay({
   const inspectTouchId = useRef<number | null>(null);
   const lastTouchOpenAt = useRef<number>(0);
 
+  // Release stuck touch hold if the Inspect button unmounts or swaps gifts mid-touch
+  useEffect(() => {
+    return () => {
+      if (inspectTouchId.current !== null) {
+        inspectTouchId.current = null;
+        onInspectChange(false);
+      }
+    };
+  }, [nearbyGift?.id, onInspectChange]);
+
   const tellHint =
     nearbyGift?.revealedOutcome === 'ladder'
       ? { text: 'Rising Breeze', color: 'text-[#5cf2ff]' }
@@ -59,19 +69,22 @@ export function GiftOverlay({
         {nameplates.map((np) => (
           <div
             key={np.id}
-            className="absolute left-0 top-0 flex items-center gap-1 rounded-md border border-[#00f5d4]/22 bg-[#08171b]/66 px-1.5 py-0.5 text-[10px] font-semibold text-[#eef7f1] whitespace-nowrap will-change-transform"
+            className="absolute left-0 top-0 flex items-center gap-1.5 rounded-full border bg-[#061317]/84 px-2 py-0.5 text-[10px] font-bold text-[#f2faf5] shadow-md whitespace-nowrap will-change-transform"
             style={{
               transform: `translate3d(${np.screenX}px, ${np.screenY}px, 0) translate(-50%, -100%)`,
               opacity: np.opacity,
+              borderColor: np.color,
             }}
           >
             {np.isLeader && <Crown className="h-2.5 w-2.5 shrink-0 text-[#ffd966]" />}
             <span
-              className="h-2 w-2 shrink-0 rounded-full"
+              className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/40"
               style={{ backgroundColor: np.color }}
             />
-            <span>{np.name}</span>
-            <span className="font-mono tabular-nums text-[#ffd966]">{np.score}</span>
+            <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">{np.name}</span>
+            <span className="rounded bg-black/45 px-1 font-mono text-[9px] tabular-nums text-[#ffd966]">
+              {np.score}
+            </span>
           </div>
         ))}
       </div>

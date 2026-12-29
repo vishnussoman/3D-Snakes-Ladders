@@ -490,11 +490,11 @@ export function buildArenaData(): ArenaData {
     style: 'landing',
   });
 
-  // Glowing bouncy spring-mushrooms for joyful quick vertical leaps!
+  // Glowing bouncy spring-mushrooms aligned directly beneath Tier 2 spoke walkways for joyful vertical leaps
   const floorBounceCoords = [
-    { id: 'bounce-f1', x: -6.5, z: 10.5, colorHex: 0x3ef0be },
-    { id: 'bounce-f2', x: 6.5, z: 10.5, colorHex: 0x3ef0be },
-    { id: 'bounce-f3', x: 0, z: -13.5, colorHex: 0x3ef0be },
+    { id: 'bounce-f1', x: -6.0, z: 10.4, colorHex: 0x3ef0be }, // beneath 120° canopy-spoke-2
+    { id: 'bounce-f2', x: 6.0, z: -10.4, colorHex: 0x3ef0be }, // beneath 300° canopy-spoke-5
+    { id: 'bounce-f3', x: 11.5, z: 0, colorHex: 0x3ef0be }, // beneath 0° canopy-spoke-0
   ];
   floorBounceCoords.forEach((b) => {
     bounceMushrooms.push({
@@ -503,13 +503,13 @@ export function buildArenaData(): ArenaData {
       y: getFloorHeight(b.x, b.z),
       z: b.z,
       capRadius: 1.55,
-      bounceVelocity: 25.5, // comfortably clears Y=12 canopy height!
+      bounceVelocity: 29.0, // apex ~15.8m cleanly clears Y=12 canopy height!
       colorHex: b.colorHex,
       tier: 'floor',
     });
   });
 
-  // Bounce mushrooms on Tier 2 central ring launching up to Tier 3 Crown
+  // Bounce mushrooms on Tier 2 central ring launching up to Tier 3 Crown sanctuary
   bounceMushrooms.push(
     {
       id: 'bounce-c1',
@@ -517,7 +517,7 @@ export function buildArenaData(): ArenaData {
       y: TIER_HEIGHT.canopy,
       z: 3.1,
       capRadius: 1.25,
-      bounceVelocity: 25.5,
+      bounceVelocity: 29.0, // apex ~15.8m above canopy (Y~27.8) cleanly clears Y=24 crown!
       colorHex: 0xffd15c,
       tier: 'canopy',
     },
@@ -527,7 +527,7 @@ export function buildArenaData(): ArenaData {
       y: TIER_HEIGHT.canopy,
       z: -3.1,
       capRadius: 1.25,
-      bounceVelocity: 25.5,
+      bounceVelocity: 29.0,
       colorHex: 0xffd15c,
       tier: 'canopy',
     },
@@ -538,10 +538,10 @@ export function buildArenaData(): ArenaData {
   const outerGiantTrees: TreeProp[] = [];
   const treeTints = [0x1f5c4d, 0x267056, 0x388e5a, 0x4aa35c, 0x67b85f, 0x88c963, 0x2a6950];
 
-  // Inner bowl edge accents (r = 33..43) carefully avoiding support trunks & ramps
+  // Inner bowl edge accents kept outside ARENA_PLAYABLE_RADIUS (43.5) so players never clip through them
   for (let i = 0; i < 42; i++) {
     const angle = (i / 42) * Math.PI * 2 + (rng() - 0.5) * 0.14;
-    const r = 34 + rng() * 9;
+    const r = 44.8 + rng() * 6.0;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
     if (Math.hypot(x - 0, z - 28) < 6.5) continue;
@@ -587,20 +587,20 @@ export function buildArenaData(): ArenaData {
     });
   }
 
-  // Glowing floor mushrooms + Tier 2 Canopy platform mushrooms!
+  // Glowing floor mushrooms + Tier 2 Canopy platform mushrooms (warm amber, soft cyan & moss green)
   const mushrooms: MushroomProp[] = [];
-  const glowColors = [0x00f5d4, 0x00f5d4, 0xffb703, 0xb5179e, 0x88c963];
+  const glowColors = [0x00f5d4, 0x00f5d4, 0xffb703, 0xffb703, 0x88c963];
   for (let i = 0; i < 72; i++) {
     const angle = rng() * Math.PI * 2;
     const r = 4.6 + rng() * 35;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    if (Math.hypot(x, z - 24) < 3.0) continue;
+    if (Math.hypot(x, z - 24) < 3.5) continue;
     mushrooms.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.5 + rng() * 0.95,
+      scale: 0.48 + rng() * 0.85,
       rotation: rng() * Math.PI * 2,
       colorHex: glowColors[Math.floor(rng() * glowColors.length)],
     });
@@ -610,65 +610,67 @@ export function buildArenaData(): ArenaData {
     if (disk.tier !== 'canopy' || disk.style === 'landing' || disk.innerHoleRadius) return;
     for (let k = 0; k < 3; k++) {
       const a = rng() * Math.PI * 2;
-      const r = disk.radius * (0.64 + rng() * 0.26);
+      const r = disk.radius * (0.72 + rng() * 0.18);
       mushrooms.push({
         x: disk.cx + Math.cos(a) * r,
         y: disk.topY,
         z: disk.cz + Math.sin(a) * r,
-        scale: 0.45 + rng() * 0.52,
+        scale: 0.42 + rng() * 0.44,
         rotation: rng() * Math.PI * 2,
         colorHex: glowColors[Math.floor(rng() * glowColors.length)],
       });
     }
   });
 
-  // Ferns carpeting Tier 1 mossy forest floor + accenting Tier 2 Canopy pads
+  // Compact moss-green ferns kept outside primary walkable clearings so legs stay unobstructed
   const ferns: FernProp[] = [];
-  for (let i = 0; i < 165; i++) {
+  for (let i = 0; i < 145; i++) {
     const angle = rng() * Math.PI * 2;
-    const r = 4.8 + rng() * 36;
+    const r = 7.5 + rng() * 34;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    if (Math.hypot(x, z - 23) < 2.8) continue;
+    if (Math.hypot(x, z - 22.8) < 6.8) continue;
+    if (Math.hypot(x, z - 14.5) < 3.2) continue;
+    if (bounceMushrooms.some((bm) => bm.tier === 'floor' && Math.hypot(x - bm.x, z - bm.z) < 2.8)) continue;
     ferns.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.72 + rng() * 0.85,
+      scale: 0.55 + rng() * 0.45,
       rotation: rng() * Math.PI * 2,
     });
   }
   disks.forEach((disk) => {
     if (disk.tier !== 'canopy' || disk.style === 'landing') return;
-    const count = disk.innerHoleRadius ? 10 : 4;
+    const count = disk.innerHoleRadius ? 8 : 3;
     for (let k = 0; k < count; k++) {
       const a = rng() * Math.PI * 2;
       const r = disk.innerHoleRadius
-        ? disk.radius - 0.65 - rng() * 0.85
-        : disk.radius * (0.62 + rng() * 0.3);
+        ? disk.radius - 0.55 - rng() * 0.45
+        : disk.radius * (0.78 + rng() * 0.14);
       ferns.push({
         x: disk.cx + Math.cos(a) * r,
         y: disk.topY,
         z: disk.cz + Math.sin(a) * r,
-        scale: 0.52 + rng() * 0.48,
+        scale: 0.42 + rng() * 0.3,
         rotation: rng() * Math.PI * 2,
       });
     }
   });
 
-  // Hundreds of swaying grass blade tufts across Tier 1 clearing & outer bowl
+  // Hundreds of soft swaying grass blade tufts kept out of immediate spawn clearing
   const grassTufts: GrassProp[] = [];
-  for (let i = 0; i < 620; i++) {
+  for (let i = 0; i < 560; i++) {
     const angle = rng() * Math.PI * 2;
-    const r = 4.2 + Math.pow(rng(), 0.75) * 38;
+    const r = 5.2 + Math.pow(rng(), 0.75) * 37;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    if (Math.hypot(x, z - 22.8) < 2.2) continue;
+    if (Math.hypot(x, z - 22.8) < 4.5) continue;
     grassTufts.push({
       x,
       y: getFloorHeight(x, z),
       z,
-      scale: 0.65 + rng() * 0.9,
+      scale: 0.52 + rng() * 0.58,
       rotation: rng() * Math.PI * 2,
     });
   }
@@ -716,15 +718,18 @@ export function buildArenaData(): ArenaData {
 
   // Curated mystery gift spawns across all 3 tiers (clear of trunks, ramps, and spawn center)
   const giftSpawns: GiftSpawn[] = [
-    // --- Tier 1: Mossy Forest Floor ---
-    { id: 'gift-f-acorn-1', kind: 'acorn', tier: 'floor', x: -4.2, y: getFloorHeight(-4.2, 17.5), z: 17.5 },
-    { id: 'gift-f-acorn-2', kind: 'acorn', tier: 'floor', x: 4.5, y: getFloorHeight(4.5, 16.5), z: 16.5 },
+    // --- Tier 1: Mossy Forest Floor (rich medium-range sightline coverage from every angle) ---
+    { id: 'gift-f-acorn-1', kind: 'acorn', tier: 'floor', x: -3.4, y: getFloorHeight(-3.4, 17.6), z: 17.6 },
+    { id: 'gift-f-acorn-2', kind: 'acorn', tier: 'floor', x: 3.4, y: getFloorHeight(3.4, 17.2), z: 17.2 },
     { id: 'gift-f-acorn-3', kind: 'acorn', tier: 'floor', x: -16.5, y: getFloorHeight(-16.5, -5.0), z: -5.0 },
     { id: 'gift-f-acorn-4', kind: 'acorn', tier: 'floor', x: 16.5, y: getFloorHeight(16.5, -5.0), z: -5.0 },
-    { id: 'gift-f-prism-1', kind: 'prism', tier: 'floor', x: 0.0, y: getFloorHeight(0.0, 12.2), z: 12.2 },
+    { id: 'gift-f-acorn-5', kind: 'acorn', tier: 'floor', x: 10.5, y: getFloorHeight(10.5, 9.2), z: 9.2 },
+    { id: 'gift-f-prism-1', kind: 'prism', tier: 'floor', x: 0.0, y: getFloorHeight(0.0, 14.5), z: 14.5 },
     { id: 'gift-f-prism-2', kind: 'prism', tier: 'floor', x: -10.8, y: getFloorHeight(-10.8, -11.5), z: -11.5 },
+    { id: 'gift-f-prism-3', kind: 'prism', tier: 'floor', x: 0.0, y: getFloorHeight(0.0, -14.8), z: -14.8 },
     { id: 'gift-f-lantern-1', kind: 'lantern', tier: 'floor', x: 10.8, y: getFloorHeight(10.8, -11.5), z: -11.5 },
     { id: 'gift-f-lantern-2', kind: 'lantern', tier: 'floor', x: -18.5, y: getFloorHeight(-18.5, 14.5), z: 14.5 },
+    { id: 'gift-f-lantern-3', kind: 'lantern', tier: 'floor', x: -10.8, y: getFloorHeight(-10.8, 8.6), z: 8.6 },
 
     // --- Tier 2: Hanging Canopy (Y = 12) ---
     { id: 'gift-c-acorn-1', kind: 'acorn', tier: 'canopy', x: 21.0, y: TIER_HEIGHT.canopy, z: 0.0 },
@@ -735,6 +740,8 @@ export function buildArenaData(): ArenaData {
     { id: 'gift-c-lantern-2', kind: 'lantern', tier: 'canopy', x: 10.5, y: TIER_HEIGHT.canopy, z: -18.2 },
     { id: 'gift-c-totem-1', kind: 'totem', tier: 'canopy', x: -10.5, y: TIER_HEIGHT.canopy, z: -18.2 },
     { id: 'gift-c-totem-2', kind: 'totem', tier: 'canopy', x: 0.0, y: TIER_HEIGHT.canopy, z: 5.0 },
+    { id: 'gift-c-acorn-3', kind: 'acorn', tier: 'canopy', x: 5.2, y: TIER_HEIGHT.canopy, z: 0.0 },
+    { id: 'gift-c-prism-3', kind: 'prism', tier: 'canopy', x: -5.2, y: TIER_HEIGHT.canopy, z: 0.0 },
 
     // --- Tier 3: Sunlit Crown (Y = 24) ---
     { id: 'gift-cr-acorn-1', kind: 'acorn', tier: 'crown', x: -16.3, y: TIER_HEIGHT.crown, z: 9.4 },

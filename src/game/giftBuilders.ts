@@ -255,25 +255,53 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     }
   }
 
-  // Shared subtle spinning halo ring + ground proximity target ring
+  // Shared spinning sparkle ring, subtle vertical shimmer beam, and ground proximity ring
   const orbitRingMat = track(
     new THREE.MeshBasicMaterial({
       color: accentColor,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.62,
       side: THREE.DoubleSide,
     }),
   );
-  const orbitRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.95, 0.025, 6, 28)), orbitRingMat);
+  const orbitRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.95, 0.03, 6, 28)), orbitRingMat);
   orbitRing.rotation.x = Math.PI / 2;
   orbitRing.position.y = 0.92;
   root.add(orbitRing);
+
+  // Slender vertical shimmer beacon fading smoothly upward so gifts pop gently through trees
+  const beamHeight = 6.2;
+  const beamGeo = track(new THREE.CylinderGeometry(0.05, 0.24, beamHeight, 10, 1, true));
+  const bPos = beamGeo.attributes.position as THREE.BufferAttribute;
+  const bColors = new Float32Array(bPos.count * 3);
+  const beamCol = new THREE.Color(kind === 'totem' ? 0xffb703 : accentColor);
+  for (let i = 0; i < bPos.count; i++) {
+    const yNorm = THREE.MathUtils.clamp((bPos.getY(i) + beamHeight * 0.5) / beamHeight, 0, 1);
+    const fade = Math.pow(1 - yNorm, 1.85);
+    bColors[i * 3] = beamCol.r * fade;
+    bColors[i * 3 + 1] = beamCol.g * fade;
+    bColors[i * 3 + 2] = beamCol.b * fade;
+  }
+  beamGeo.setAttribute('color', new THREE.BufferAttribute(bColors, 3));
+  const beamMat = track(
+    new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const shimmerBeam = new THREE.Mesh(beamGeo, beamMat);
+  shimmerBeam.position.y = beamHeight * 0.5 + 0.12;
+  root.add(shimmerBeam);
 
   const groundRingMat = track(
     new THREE.MeshBasicMaterial({
       color: accentColor,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.36,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),

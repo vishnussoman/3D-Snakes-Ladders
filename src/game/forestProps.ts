@@ -59,12 +59,12 @@ export function buildOrganicTreeGeometries(): {
   foliageGeo: THREE.BufferGeometry;
   dispose: () => void;
 } {
-  // 1. Curved twisted tapered trunk built from CatmullRomCurve3 + TubeGeometry (zero straight cylinders)
+  // 1. Curved twisted tapered trunk rising higher so Tier 2 Canopy bridges & mist shine underneath
   const trunkCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, -0.45, 0),
-    new THREE.Vector3(0.32, 2.8, -0.14),
-    new THREE.Vector3(0.58, 5.9, -0.32),
-    new THREE.Vector3(0.42, 8.85, -0.22),
+    new THREE.Vector3(0.32, 3.8, -0.14),
+    new THREE.Vector3(0.58, 8.2, -0.32),
+    new THREE.Vector3(0.42, 12.6, -0.22),
   ]);
   const trunk = new THREE.TubeGeometry(trunkCurve, 12, 0.72, 8, false);
   const tp = trunk.attributes.position as THREE.BufferAttribute;
@@ -72,10 +72,10 @@ export function buildOrganicTreeGeometries(): {
   const vPt = new THREE.Vector3();
   for (let i = 0; i < tp.count; i++) {
     vPt.fromBufferAttribute(tp, i);
-    const t = THREE.MathUtils.clamp((vPt.y + 0.45) / 9.3, 0, 1);
+    const t = THREE.MathUtils.clamp((vPt.y + 0.45) / 13.05, 0, 1);
     trunkCurve.getPointAt(t, centerPt);
-    const flare = t < 0.22 ? Math.pow(1 - t / 0.22, 2) * 0.45 : 0;
-    const taper = THREE.MathUtils.lerp(1.0, 0.42, t) + flare;
+    const flare = t < 0.18 ? Math.pow(1 - t / 0.18, 2) * 0.42 : 0;
+    const taper = THREE.MathUtils.lerp(1.0, 0.44, t) + flare;
     tp.setXYZ(
       i,
       centerPt.x + (vPt.x - centerPt.x) * taper,
@@ -98,29 +98,29 @@ export function buildOrganicTreeGeometries(): {
     trunkParts.push(prepForMerge(new THREE.TubeGeometry(rootCurve, 6, 0.22, 6, false)));
   }
 
-  // 3. Two short secondary limbs supporting the lower asymmetric foliage puffs
+  // 3. Two elevated secondary limbs framing the open vertical sightline
   const limbA = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.45, 5.4, -0.15),
-    new THREE.Vector3(1.55, 6.45, 0.55),
-    new THREE.Vector3(2.35, 7.25, 0.95),
+    new THREE.Vector3(0.45, 9.2, -0.15),
+    new THREE.Vector3(1.55, 10.35, 0.55),
+    new THREE.Vector3(2.35, 11.2, 0.95),
   ]);
   const limbB = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.32, 6.0, -0.25),
-    new THREE.Vector3(-1.25, 6.95, -0.9),
-    new THREE.Vector3(-1.95, 7.65, -1.25),
+    new THREE.Vector3(0.32, 9.8, -0.25),
+    new THREE.Vector3(-1.25, 10.85, -0.9),
+    new THREE.Vector3(-1.95, 11.6, -1.25),
   ]);
   trunkParts.push(
     prepForMerge(new THREE.TubeGeometry(limbA, 5, 0.18, 6, false)),
     prepForMerge(new THREE.TubeGeometry(limbB, 5, 0.16, 6, false)),
   );
 
-  // 4. Five overlapping irregular foliage clusters forming a rich, layered canopy silhouette
+  // 4. Five overlapping irregular foliage clusters lifted cleanly overhead
   const foliageParts: THREE.BufferGeometry[] = [
-    makeSculptedPuff(2.6, 1.18, 0.78, 1.12, 0.55, 9.5, -0.25, 1.2), // Central crown
-    makeSculptedPuff(2.1, 1.12, 0.72, 1.05, 2.25, 7.8, 0.95, 2.7), // Lower right bough
-    makeSculptedPuff(1.95, 1.08, 0.7, 1.06, -1.85, 8.2, -1.25, 4.1), // Lower left bough
-    makeSculptedPuff(1.75, 1.05, 0.68, 1.0, -0.55, 8.7, 1.85, 5.4), // Forward depth cluster
-    makeSculptedPuff(1.65, 1.02, 0.76, 1.02, 0.95, 11.1, -0.65, 6.8), // Sunlit upper crest
+    makeSculptedPuff(2.65, 1.18, 0.78, 1.12, 0.55, 13.4, -0.25, 1.2), // Central crown
+    makeSculptedPuff(2.15, 1.12, 0.72, 1.05, 2.25, 11.7, 0.95, 2.7), // Lower right bough
+    makeSculptedPuff(2.0, 1.08, 0.7, 1.06, -1.85, 12.1, -1.25, 4.1), // Lower left bough
+    makeSculptedPuff(1.8, 1.05, 0.68, 1.0, -0.55, 12.6, 1.85, 5.4), // Forward depth cluster
+    makeSculptedPuff(1.7, 1.02, 0.76, 1.02, 0.95, 15.0, -0.65, 6.8), // Sunlit upper crest
   ];
 
   const trunkGeo = mergeGeometries(trunkParts, false);
@@ -142,28 +142,39 @@ export function buildOrganicTreeGeometries(): {
   };
 }
 
-/** Curved multi-blade grass tuft geometry fanning out naturally from y = 0 for GPU wind sway. */
+/** Soft slender multi-blade grass tuft with dark moss bases tapering to natural sage tips. */
 export function buildGrassTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
+  const colors: number[] = [];
   const uvs: number[] = [];
-  const blades = 6;
+  const blades = 7;
+
+  // Deep moss base blending seamlessly into ground -> soft muted forest tip
+  const baseR = 0.11;
+  const baseG = 0.25;
+  const baseB = 0.18;
+  const midR = 0.18;
+  const midG = 0.36;
+  const midB = 0.24;
+  const tipR = 0.28;
+  const tipG = 0.5;
+  const tipB = 0.3;
 
   for (let i = 0; i < blades; i++) {
-    const a = (i / blades) * Math.PI * 2 + (i % 2) * 0.25;
+    const a = (i / blades) * Math.PI * 2 + (i % 2) * 0.28;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const px = -sa * 0.065;
-    const pz = ca * 0.065;
-    const h = 0.56 + (i % 3) * 0.16;
-    const lean = 0.2 + (i % 2) * 0.12;
-    const ox = ca * 0.14;
-    const oz = sa * 0.14;
+    const px = -sa * 0.024; // delicate slender grass blade width
+    const pz = ca * 0.024;
+    const h = 0.19 + (i % 3) * 0.065;
+    const lean = 0.12 + (i % 2) * 0.08;
+    const ox = ca * 0.08;
+    const oz = sa * 0.08;
 
-    // Tapered 2-segment curved blade
     const x0 = ox;
     const z0 = oz;
-    const mx = ox + ca * lean * 0.45;
-    const mz = oz + sa * lean * 0.45;
+    const mx = ox + ca * lean * 0.46;
+    const mz = oz + sa * lean * 0.46;
     const my = h * 0.56;
     const tx = ox + ca * lean;
     const tz = oz + sa * lean;
@@ -171,15 +182,20 @@ export function buildGrassTuftGeometry(): THREE.BufferGeometry {
     positions.push(
       x0 + px, 0, z0 + pz,
       x0 - px, 0, z0 - pz,
-      mx + px * 0.55, my, mz + pz * 0.55,
+      mx + px * 0.46, my, mz + pz * 0.46,
 
-      mx + px * 0.55, my, mz + pz * 0.55,
+      mx + px * 0.46, my, mz + pz * 0.46,
       x0 - px, 0, z0 - pz,
-      mx - px * 0.55, my, mz - pz * 0.55,
+      mx - px * 0.46, my, mz - pz * 0.46,
 
-      mx + px * 0.55, my, mz + pz * 0.55,
-      mx - px * 0.55, my, mz - pz * 0.55,
+      mx + px * 0.46, my, mz + pz * 0.46,
+      mx - px * 0.46, my, mz - pz * 0.46,
       tx, h, tz,
+    );
+    colors.push(
+      baseR, baseG, baseB, baseR, baseG, baseB, midR, midG, midB,
+      midR, midG, midB, baseR, baseG, baseB, midR, midG, midB,
+      midR, midG, midB, midR, midG, midB, tipR, tipG, tipB,
     );
     uvs.push(
       0, 0, 1, 0, 0, 0.55,
@@ -190,12 +206,13 @@ export function buildGrassTuftGeometry(): THREE.BufferGeometry {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   return geo;
 }
 
-/** Arched 7-frond lush woodland fern rosette with gently drooping tips. */
+/** Low, compact 7-frond woodland fern rosette sized cleanly below character knees. */
 export function buildEnhancedFernGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const fronds = 7;
@@ -203,19 +220,19 @@ export function buildEnhancedFernGeometry(): THREE.BufferGeometry {
     const a = (f / fronds) * Math.PI * 2 + (f % 2) * 0.14;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const px = -sa * 0.17;
-    const pz = ca * 0.17;
-    const reach = 0.85 + (f % 2) * 0.24;
-    const peak = 0.42 + (f % 3) * 0.08;
+    const px = -sa * 0.085;
+    const pz = ca * 0.085;
+    const reach = 0.42 + (f % 2) * 0.12;
+    const peak = 0.2 + (f % 3) * 0.04;
     positions.push(
-      // Base to arched mid-frond
-      0, 0.04, 0,
-      ca * (reach * 0.48) + px, peak, sa * (reach * 0.48) + pz,
-      ca * (reach * 0.48) - px, peak, sa * (reach * 0.48) - pz,
-      // Mid-frond to gently drooping tip
-      ca * (reach * 0.48) - px, peak, sa * (reach * 0.48) - pz,
-      ca * (reach * 0.48) + px, peak, sa * (reach * 0.48) + pz,
-      ca * reach, peak * 0.34, sa * reach,
+      // Base to gently arched mid-frond
+      0, 0.02, 0,
+      ca * (reach * 0.5) + px, peak, sa * (reach * 0.5) + pz,
+      ca * (reach * 0.5) - px, peak, sa * (reach * 0.5) - pz,
+      // Mid-frond to soft drooping tip
+      ca * (reach * 0.5) - px, peak, sa * (reach * 0.5) - pz,
+      ca * (reach * 0.5) + px, peak, sa * (reach * 0.5) + pz,
+      ca * reach, peak * 0.28, sa * reach,
     );
   }
   const geo = new THREE.BufferGeometry();

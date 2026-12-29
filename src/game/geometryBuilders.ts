@@ -1,18 +1,22 @@
 import * as THREE from 'three';
 import { ARENA_TERRAIN_RADIUS, getFloorHeight } from './arenaLayout';
 import { getBridgeSurfaceY, sampleArcRamp } from './collision';
-import { attachFresnelRim, type MaterialLibrary } from './materials';
+import { type MaterialLibrary } from './materials';
 import type { ArcRamp, BounceMushroom, DiskPlatform, RibbonBridge } from './types';
 
 export interface ExplorerRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  torsoGroup: THREE.Group;
   head: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
-  scarfTail: THREE.Mesh;
+  scarfTail: THREE.Group;
+  lanternPivot: THREE.Group;
+  lanternLight: THREE.PointLight | null;
+  hatLeaf: THREE.Mesh;
   dispose: () => void;
 }
 
@@ -277,8 +281,10 @@ export interface ExplorerPalette {
 }
 
 /**
- * Charming stylized 3D Explorer character (16-part composite THREE.Group).
- * Bottom-center pivot at y = 0 so boot soles rest strictly flush on every surface.
+ * Charming stylized 3D Forest Explorer built purely from smooth rounded geometry
+ * (LatheGeometry, CapsuleGeometry, SphereGeometry, TorusGeometry, ExtrudeGeometry).
+ * Bottom-center pivot at y = 0 so boot soles rest flush on every surface.
+ * Only the knitted scarf & hat-band accent color changes per player/rival.
  */
 export function createExplorerCharacter(palette?: ExplorerPalette): ExplorerRig {
   const disposables: { dispose: () => void }[] = [];
@@ -287,171 +293,680 @@ export function createExplorerCharacter(palette?: ExplorerPalette): ExplorerRig 
     return item;
   };
 
-  const tunicMat = track(new THREE.MeshStandardMaterial({ color: palette?.tunic ?? 0x3f7b65, roughness: 0.72, metalness: 0.04 }));
-  const pantsMat = track(new THREE.MeshStandardMaterial({ color: 0x3d362f, roughness: 0.86, metalness: 0.0 }));
-  const skinMat = track(new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.68, metalness: 0.0 }));
-  const leatherMat = track(new THREE.MeshStandardMaterial({ color: 0x6b3e24, roughness: 0.64, metalness: 0.08 }));
-  const hatMat = track(new THREE.MeshStandardMaterial({ color: palette?.hat ?? 0x9b7245, roughness: 0.72, metalness: 0.04 }));
-  const scarfMat = track(new THREE.MeshStandardMaterial({ color: palette?.scarf ?? 0xd9613a, roughness: 0.82, metalness: 0.0 }));
-  const packMat = track(new THREE.MeshStandardMaterial({ color: palette?.pack ?? 0xb58143, roughness: 0.76, metalness: 0.02 }));
-  const bedrollMat = track(new THREE.MeshStandardMaterial({ color: 0x5c8b72, roughness: 0.88, metalness: 0.0 }));
-  const brassMat = track(new THREE.MeshStandardMaterial({ color: 0xf0c14b, roughness: 0.24, metalness: 0.92 }));
-  const eyeMat = track(new THREE.MeshStandardMaterial({ color: 0x1c1c20, roughness: 0.18, metalness: 0.1 }));
+  const isRival = Boolean(palette);
+  const accentHex = palette?.scarf ?? 0xd97724; // warm knitted amber for player
 
-  // Subtle Fresnel rim-light glow so player & rival explorers pop against deep teal shadows on small screens
-  const rimCol = palette ? 0x00f5d4 : 0xffbe76;
-  attachFresnelRim(tunicMat, rimCol, palette ? 0.52 : 0.72, 2.3);
-  attachFresnelRim(hatMat, rimCol, palette ? 0.44 : 0.65, 2.4);
-  attachFresnelRim(scarfMat, rimCol, palette ? 0.48 : 0.68, 2.2);
-  attachFresnelRim(packMat, rimCol, 0.36, 2.5);
+  // Core matte explorer palette faithfully matching the reference art (no glossy rim blowout)
+  const tunicMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x3a7d44, roughness: 0.86, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const leafTrimMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x5c9b49, roughness: 0.85, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const accentMat = track(
+    new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.9, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const hatBandMat = track(
+    new THREE.MeshStandardMaterial({
+      color: isRival ? accentHex : 0x6a442a,
+      roughness: 0.85,
+      metalness: 0.0,
+      emissiveIntensity: 0,
+    }),
+  );
+  const pantsMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x735b40, roughness: 0.88, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const sockMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xb1a081, roughness: 0.95, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const bootMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x734424, roughness: 0.85, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const soleMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x2c2017, roughness: 0.94, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const leatherMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x5a341e, roughness: 0.84, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const canvasMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xb8a17d, roughness: 0.9, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const bedrollMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xab9472, roughness: 0.92, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const bedrollInnerMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x857054, roughness: 0.95, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const hatMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xbca47f, roughness: 0.86, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const featherMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x6db93d, roughness: 0.82, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const skinMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xeab594, roughness: 0.85, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const cheekMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xe27e72,
+      roughness: 0.88,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.56,
+    }),
+  );
+  const hairMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x56311b, roughness: 0.86, metalness: 0.0, emissiveIntensity: 0 }),
+  );
+  const eyeWhiteMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xf7f5f0, roughness: 0.32, metalness: 0.0 }),
+  );
+  const irisMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x7a481a, roughness: 0.28, metalness: 0.0 }),
+  );
+  const pupilMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x1a120d, roughness: 0.2, metalness: 0.0 }),
+  );
+  const glintMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  const brassMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd9ab4e, roughness: 0.38, metalness: 0.72 }),
+  );
+  const lanternGlassMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x7ff5e6,
+      emissive: 0x00f5d4,
+      emissiveIntensity: 1.05,
+      roughness: 0.2,
+      metalness: 0.0,
+    }),
+  );
 
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  // Legs pivoted at hip height (y = 0.66) so boots rest exactly at y = 0
+  // ---------------------------------------------------------------------------
+  // 1. LEGS, TROUSERS, SOCKS & STURDY LACE-UP HIKING BOOTS (hip pivot y = 0.66)
+  // ---------------------------------------------------------------------------
+  const trouserProfile = [
+    new THREE.Vector2(0.068, -0.4),
+    new THREE.Vector2(0.095, -0.34),
+    new THREE.Vector2(0.118, -0.22),
+    new THREE.Vector2(0.106, -0.12),
+    new THREE.Vector2(0.124, -0.02),
+    new THREE.Vector2(0.112, 0.06),
+  ];
+  const trouserGeo = track(new THREE.LatheGeometry(trouserProfile, 14));
+
+  const bootShaftProfile = [
+    new THREE.Vector2(0.072, -0.62),
+    new THREE.Vector2(0.088, -0.57),
+    new THREE.Vector2(0.092, -0.49),
+    new THREE.Vector2(0.098, -0.44),
+  ];
+  const bootShaftGeo = track(new THREE.LatheGeometry(bootShaftProfile, 14));
+  const sockGeo = track(new THREE.TorusGeometry(0.084, 0.028, 8, 14));
+  const laceGeo = track(new THREE.TorusGeometry(0.07, 0.011, 5, 10, Math.PI));
+
   const makeLeg = (side: -1 | 1): THREE.Group => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.16, 0.66, 0);
-    const legGeo = track(new THREE.CapsuleGeometry(0.1, 0.32, 6, 10));
-    const legMesh = new THREE.Mesh(legGeo, pantsMat);
-    legMesh.position.y = -0.26;
+    hip.position.set(side * 0.14, 0.66, 0);
+
+    const legMesh = new THREE.Mesh(trouserGeo, pantsMat);
     legMesh.castShadow = true;
+    legMesh.receiveShadow = true;
     hip.add(legMesh);
 
-    const bootGeo = track(new THREE.BoxGeometry(0.2, 0.16, 0.3));
-    const boot = new THREE.Mesh(bootGeo, leatherMat);
-    boot.position.set(0, -0.58, -0.04); // toes face -Z forward
-    boot.castShadow = true;
-    hip.add(boot);
+    const sock = new THREE.Mesh(sockGeo, sockMat);
+    sock.rotation.x = Math.PI / 2;
+    sock.position.y = -0.425;
+    hip.add(sock);
+
+    const bootShaft = new THREE.Mesh(bootShaftGeo, bootMat);
+    bootShaft.castShadow = true;
+    hip.add(bootShaft);
+
+    // Rounded boot vamp / toe box facing -Z forward
+    const toeGeo = track(new THREE.SphereGeometry(0.098, 12, 10));
+    toeGeo.scale(1.02, 0.72, 1.48);
+    const toe = new THREE.Mesh(toeGeo, bootMat);
+    toe.position.set(0, -0.59, -0.075);
+    toe.castShadow = true;
+    hip.add(toe);
+
+    // Thick rounded rubber sole resting flush at y = -0.66 (world y = 0)
+    const soleGeo = track(new THREE.CapsuleGeometry(0.088, 0.14, 5, 12));
+    soleGeo.rotateX(Math.PI / 2);
+    soleGeo.scale(1.16, 0.34, 1.04);
+    const sole = new THREE.Mesh(soleGeo, soleMat);
+    sole.position.set(0, -0.635, -0.055);
+    sole.castShadow = true;
+    hip.add(sole);
+
+    // Tiny leather boot collar + 2 warm lace straps
+    const cuffGeo = track(new THREE.TorusGeometry(0.096, 0.019, 6, 12));
+    const cuff = new THREE.Mesh(cuffGeo, leatherMat);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.455;
+    hip.add(cuff);
+
+    const l1 = new THREE.Mesh(laceGeo, accentMat);
+    l1.position.set(0, -0.54, -0.072);
+    l1.rotation.x = -0.35;
+    const l2 = new THREE.Mesh(laceGeo, accentMat);
+    l2.position.set(0, -0.495, -0.052);
+    l2.rotation.x = -0.22;
+    hip.add(l1, l2);
+
     return hip;
   };
+
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
   bodyPivot.add(leftLeg, rightLeg);
 
-  // Capsule torso
-  const torsoGeo = track(new THREE.CapsuleGeometry(0.28, 0.42, 8, 14));
+  // ---------------------------------------------------------------------------
+  // 2. UPPER BODY PIVOT (supports lean, breathing bob, and counter-twist)
+  // ---------------------------------------------------------------------------
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, 0.72, 0);
+  bodyPivot.add(torsoGroup);
+
+  // Smooth sculpted LatheGeometry emerald tunic torso
+  const torsoProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.24, 0.02),
+    new THREE.Vector2(0.275, 0.14),
+    new THREE.Vector2(0.255, 0.28),
+    new THREE.Vector2(0.29, 0.44),
+    new THREE.Vector2(0.265, 0.56),
+    new THREE.Vector2(0.16, 0.64),
+    new THREE.Vector2(0.0, 0.65),
+  ];
+  const torsoGeo = track(new THREE.LatheGeometry(torsoProfile, 18));
+  torsoGeo.scale(1.06, 1.0, 0.88);
   const torso = new THREE.Mesh(torsoGeo, tunicMat);
-  torso.position.y = 1.02;
   torso.castShadow = true;
-  bodyPivot.add(torso);
+  torso.receiveShadow = true;
+  torsoGroup.add(torso);
 
-  // Leather belt & brass buckle
-  const beltGeo = track(new THREE.CylinderGeometry(0.285, 0.29, 0.09, 14));
+  // Sculpted curved leaf-petal geometry for the layered tunic skirt & shoulder collar
+  const leafShape = new THREE.Shape();
+  leafShape.moveTo(0, 0);
+  leafShape.quadraticCurveTo(0.115, -0.08, 0.085, -0.21);
+  leafShape.quadraticCurveTo(0.025, -0.3, 0, -0.32);
+  leafShape.quadraticCurveTo(-0.025, -0.3, -0.085, -0.21);
+  leafShape.quadraticCurveTo(-0.115, -0.08, 0, 0);
+  const leafPetalGeo = track(
+    new THREE.ExtrudeGeometry(leafShape, {
+      depth: 0.028,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.012,
+      bevelThickness: 0.012,
+      curveSegments: 8,
+    }),
+  );
+  leafPetalGeo.center();
+  leafPetalGeo.translate(0, -0.14, 0);
+
+  // 8-petal layered leaf skirt hem flaring gracefully around the hips
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const petalPivot = new THREE.Group();
+    petalPivot.position.set(Math.sin(a) * 0.235, 0.14, Math.cos(a) * 0.2);
+    petalPivot.rotation.y = a;
+    petalPivot.rotation.x = -0.26;
+    const petal = new THREE.Mesh(leafPetalGeo, i % 2 === 0 ? leafTrimMat : tunicMat);
+    petal.scale.set(0.95, 0.92, 0.85);
+    petal.castShadow = true;
+    petalPivot.add(petal);
+    torsoGroup.add(petalPivot);
+  }
+
+  // Smaller collar leaf lapels beneath the scarf
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + Math.PI;
+    const lapelPivot = new THREE.Group();
+    lapelPivot.position.set(Math.sin(a) * 0.215, 0.56, Math.cos(a) * 0.185);
+    lapelPivot.rotation.y = a;
+    lapelPivot.rotation.x = -0.58;
+    const lapel = new THREE.Mesh(leafPetalGeo, leafTrimMat);
+    lapel.scale.set(0.68, 0.56, 0.7);
+    lapelPivot.add(lapel);
+    torsoGroup.add(lapelPivot);
+  }
+
+  // Front V-neck placket lacing with brass studs (facing -Z)
+  const vNeckGeo = track(new THREE.CapsuleGeometry(0.055, 0.12, 4, 8));
+  vNeckGeo.scale(1.15, 1.0, 0.35);
+  const vNeck = new THREE.Mesh(vNeckGeo, leafTrimMat);
+  vNeck.position.set(0, 0.45, -0.238);
+  vNeck.rotation.x = -0.1;
+  torsoGroup.add(vNeck);
+  for (let s = 0; s < 2; s++) {
+    const cord = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.01, 0.065, 4, 6)), leatherMat);
+    cord.rotation.z = Math.PI / 2;
+    cord.position.set(0, 0.48 - s * 0.055, -0.258);
+    torsoGroup.add(cord);
+  }
+
+  // Leather utility belt + diagonal cross-strap + rounded brass buckle
+  const beltGeo = track(new THREE.TorusGeometry(0.256, 0.036, 8, 22));
+  beltGeo.scale(1.06, 0.89, 1.0);
   const belt = new THREE.Mesh(beltGeo, leatherMat);
-  belt.position.y = 0.84;
-  bodyPivot.add(belt);
+  belt.rotation.x = Math.PI / 2;
+  belt.position.y = 0.185;
+  torsoGroup.add(belt);
 
-  const buckleGeo = track(new THREE.BoxGeometry(0.1, 0.08, 0.06));
+  const belt2 = new THREE.Mesh(beltGeo, leatherMat);
+  belt2.rotation.x = Math.PI / 2;
+  belt2.rotation.y = 0.16;
+  belt2.position.y = 0.135;
+  torsoGroup.add(belt2);
+
+  const buckleGeo = track(new THREE.TorusGeometry(0.044, 0.013, 6, 12));
   const buckle = new THREE.Mesh(buckleGeo, brassMat);
-  buckle.position.set(0, 0.84, -0.28);
-  bodyPivot.add(buckle);
+  buckle.position.set(0, 0.185, -0.252);
+  torsoGroup.add(buckle);
 
-  // Terracotta scarf collar + fluttering tail behind
-  const collarGeo = track(new THREE.TorusGeometry(0.23, 0.065, 8, 16));
-  const collar = new THREE.Mesh(collarGeo, scarfMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.38;
-  collar.castShadow = true;
-  bodyPivot.add(collar);
+  // Rounded leather hip pouches + front-right brass carabiner ring
+  const pouchGeo = track(new THREE.SphereGeometry(0.088, 10, 8));
+  pouchGeo.scale(0.75, 1.05, 1.12);
+  const pouchR = new THREE.Mesh(pouchGeo, leatherMat);
+  pouchR.position.set(0.275, 0.115, -0.05);
+  pouchR.rotation.z = 0.18;
+  pouchR.castShadow = true;
+  const pouchSnapR = new THREE.Mesh(track(new THREE.SphereGeometry(0.016, 6, 6)), brassMat);
+  pouchSnapR.position.set(0.32, 0.135, -0.09);
+  torsoGroup.add(pouchR, pouchSnapR);
 
-  const scarfTailGeo = track(new THREE.BoxGeometry(0.13, 0.36, 0.04));
-  scarfTailGeo.translate(0, -0.18, 0);
-  const scarfTail = new THREE.Mesh(scarfTailGeo, scarfMat);
-  scarfTail.position.set(0.1, 1.37, 0.23);
-  scarfTail.rotation.x = 0.35;
-  bodyPivot.add(scarfTail);
+  const pouchL = new THREE.Mesh(pouchGeo, leatherMat);
+  pouchL.position.set(-0.26, 0.12, 0.08);
+  pouchL.rotation.z = -0.16;
+  torsoGroup.add(pouchL);
 
-  // Expedition Backpack on +Z back
+  const carabiner = new THREE.Mesh(track(new THREE.TorusGeometry(0.036, 0.009, 6, 12)), brassMat);
+  carabiner.position.set(0.145, 0.1, -0.252);
+  carabiner.rotation.y = 0.35;
+  torsoGroup.add(carabiner);
+
+  // ---------------------------------------------------------------------------
+  // 3. SWINGING GLOWING CYAN HIP LANTERN (character's left hip -X)
+  // ---------------------------------------------------------------------------
+  const lanternPivot = new THREE.Group();
+  lanternPivot.position.set(-0.305, 0.175, -0.06);
+  torsoGroup.add(lanternPivot);
+
+  const hookRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.032, 0.008, 6, 12)), brassMat);
+  hookRing.position.set(0, -0.015, 0);
+  hookRing.rotation.y = Math.PI / 2;
+  lanternPivot.add(hookRing);
+
+  const handleArc = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.072, 0.008, 6, 12, Math.PI)),
+    brassMat,
+  );
+  handleArc.position.set(0, -0.085, 0);
+  lanternPivot.add(handleArc);
+
+  const lCapGeo = track(new THREE.LatheGeometry([
+    new THREE.Vector2(0.0, 0.065),
+    new THREE.Vector2(0.055, 0.045),
+    new THREE.Vector2(0.082, 0.01),
+    new THREE.Vector2(0.07, 0.0),
+  ], 12));
+  const lCap = new THREE.Mesh(lCapGeo, brassMat);
+  lCap.position.y = -0.135;
+  lanternPivot.add(lCap);
+
+  // Teardrop glowing cyan glass bulb
+  const glassGeo = track(new THREE.LatheGeometry([
+    new THREE.Vector2(0.042, -0.07),
+    new THREE.Vector2(0.066, -0.02),
+    new THREE.Vector2(0.058, 0.035),
+    new THREE.Vector2(0.038, 0.06),
+  ], 12));
+  const lGlass = new THREE.Mesh(glassGeo, lanternGlassMat);
+  lGlass.position.y = -0.195;
+  lanternPivot.add(lGlass);
+
+  // 4 slender brass cage bars
+  const barGeo = track(new THREE.CylinderGeometry(0.007, 0.007, 0.145, 5));
+  for (let i = 0; i < 4; i++) {
+    const ba = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const bar = new THREE.Mesh(barGeo, brassMat);
+    bar.position.set(Math.cos(ba) * 0.07, -0.2, Math.sin(ba) * 0.07);
+    lanternPivot.add(bar);
+  }
+
+  const lBaseGeo = track(new THREE.CylinderGeometry(0.068, 0.08, 0.042, 12));
+  const lBase = new THREE.Mesh(lBaseGeo, brassMat);
+  lBase.position.y = -0.282;
+  lanternPivot.add(lBase);
+
+  // Soft local cyan PointLight ONLY on the hero player explorer (dimmed to avoid bleaching clothing)
+  let lanternLight: THREE.PointLight | null = null;
+  if (!isRival) {
+    lanternLight = new THREE.PointLight(0x00f5d4, 0.72, 4.5, 2.0);
+    lanternLight.position.set(0, -0.2, 0);
+    lanternLight.castShadow = false;
+    lanternPivot.add(lanternLight);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. THICK KNITTED AMBER SCARF + FRINGED FRONT TAIL (accent color per rival)
+  // ---------------------------------------------------------------------------
+  const scarfWrap1 = new THREE.Mesh(track(new THREE.TorusGeometry(0.215, 0.078, 10, 20)), accentMat);
+  scarfWrap1.rotation.x = Math.PI / 2 + 0.08;
+  scarfWrap1.position.y = 0.625;
+  scarfWrap1.castShadow = true;
+  torsoGroup.add(scarfWrap1);
+
+  const scarfWrap2 = new THREE.Mesh(track(new THREE.TorusGeometry(0.205, 0.068, 10, 20)), accentMat);
+  scarfWrap2.rotation.x = Math.PI / 2 - 0.1;
+  scarfWrap2.position.y = 0.69;
+  scarfWrap2.castShadow = true;
+  torsoGroup.add(scarfWrap2);
+
+  // Hanging fringed scarf tail draped down front-left chest (-Z side)
+  const scarfTail = new THREE.Group();
+  scarfTail.position.set(-0.11, 0.63, -0.22);
+  scarfTail.rotation.x = -0.14;
+  scarfTail.rotation.z = 0.08;
+  const tailBodyGeo = track(new THREE.CapsuleGeometry(0.056, 0.24, 6, 10));
+  tailBodyGeo.scale(1.18, 1.0, 0.42);
+  const tailBody = new THREE.Mesh(tailBodyGeo, accentMat);
+  tailBody.position.set(0, -0.15, 0);
+  tailBody.castShadow = true;
+  scarfTail.add(tailBody);
+
+  const tasselGeo = track(new THREE.CapsuleGeometry(0.011, 0.05, 4, 6));
+  for (let i = 0; i < 4; i++) {
+    const tx = -0.042 + i * 0.028;
+    const tassel = new THREE.Mesh(tasselGeo, accentMat);
+    tassel.position.set(tx, -0.31, 0);
+    scarfTail.add(tassel);
+  }
+  torsoGroup.add(scarfTail);
+
+  // ---------------------------------------------------------------------------
+  // 5. DETAILED ROLLED-CANVAS BACKPACK (+Z back) & SHOULDER STRAPS
+  // ---------------------------------------------------------------------------
   const packGroup = new THREE.Group();
-  packGroup.position.set(0, 1.06, 0.32);
-  const packBody = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.48, 0.24)), packMat);
+  packGroup.position.set(0, 0.36, 0.27);
+  torsoGroup.add(packGroup);
+
+  const packBodyGeo = track(new THREE.SphereGeometry(0.245, 14, 12));
+  packBodyGeo.scale(0.98, 1.06, 0.62);
+  const packBody = new THREE.Mesh(packBodyGeo, canvasMat);
   packBody.castShadow = true;
   packGroup.add(packBody);
 
-  const packFlap = new THREE.Mesh(track(new THREE.BoxGeometry(0.44, 0.16, 0.26)), leatherMat);
-  packFlap.position.set(0, 0.19, 0.01);
-  packGroup.add(packFlap);
+  // Top leather flap curving over the rounded canvas pack
+  const flapGeo = track(new THREE.SphereGeometry(0.22, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  flapGeo.scale(1.02, 0.72, 0.7);
+  const flap = new THREE.Mesh(flapGeo, leatherMat);
+  flap.position.set(0, 0.09, 0.015);
+  packGroup.add(flap);
 
-  const packBuckle = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.08, 0.04)), brassMat);
-  packBuckle.position.set(0, 0.12, 0.14);
-  packGroup.add(packBuckle);
+  // Dual vertical leather pack straps + brass buckles
+  const pStrapGeo = track(new THREE.CapsuleGeometry(0.022, 0.28, 4, 6));
+  [-0.095, 0.095].forEach((sx) => {
+    const st = new THREE.Mesh(pStrapGeo, leatherMat);
+    st.position.set(sx, 0.02, 0.145);
+    packGroup.add(st);
+    const bk = new THREE.Mesh(track(new THREE.TorusGeometry(0.024, 0.007, 5, 8)), brassMat);
+    bk.position.set(sx, -0.02, 0.165);
+    packGroup.add(bk);
+  });
 
-  const bedroll = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.085, 0.48, 10)), bedrollMat);
-  bedroll.rotation.z = Math.PI / 2;
-  bedroll.position.set(0, 0.32, 0);
+  // Rounded horizontal top bedroll with concentric swirl caps
+  const bedrollGeo = track(new THREE.CylinderGeometry(0.098, 0.098, 0.58, 14));
+  bedrollGeo.rotateZ(Math.PI / 2);
+  const bedroll = new THREE.Mesh(bedrollGeo, bedrollMat);
+  bedroll.position.set(0, 0.275, -0.02);
   bedroll.castShadow = true;
   packGroup.add(bedroll);
 
-  bodyPivot.add(packGroup);
+  [-0.292, 0.292].forEach((ex) => {
+    const endCap = new THREE.Mesh(track(new THREE.CircleGeometry(0.088, 12)), bedrollInnerMat);
+    endCap.rotation.y = ex < 0 ? -Math.PI / 2 : Math.PI / 2;
+    endCap.position.set(ex, 0.275, -0.02);
+    packGroup.add(endCap);
+  });
 
-  // Articulated arms
+  // Two leather cinch straps wrapping the bedroll
+  [-0.16, 0.16].forEach((cx) => {
+    const cinch = new THREE.Mesh(track(new THREE.TorusGeometry(0.102, 0.014, 6, 14)), leatherMat);
+    cinch.rotation.y = Math.PI / 2;
+    cinch.position.set(cx, 0.275, -0.02);
+    packGroup.add(cinch);
+  });
+
+  // Curved leather shoulder straps arching smoothly over both shoulders
+  [-1, 1].forEach((side) => {
+    const strapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.16, 0.52, 0.22),
+      new THREE.Vector3(side * 0.2, 0.62, 0.04),
+      new THREE.Vector3(side * 0.2, 0.44, -0.22),
+      new THREE.Vector3(side * 0.22, 0.22, -0.19),
+    ]);
+    const sGeo = track(new THREE.TubeGeometry(strapCurve, 12, 0.026, 6, false));
+    const strap = new THREE.Mesh(sGeo, leatherMat);
+    torsoGroup.add(strap);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 6. ARTICULATED ARMS WITH ROLLED SHORT SLEEVES & ROUNDED HANDS
+  // ---------------------------------------------------------------------------
+  const sleeveGeo = track(new THREE.CapsuleGeometry(0.088, 0.12, 6, 10));
+  const sleeveCuffGeo = track(new THREE.TorusGeometry(0.086, 0.028, 8, 12));
+  const forearmGeo = track(new THREE.CapsuleGeometry(0.064, 0.26, 6, 10));
+  const handGeo = track(new THREE.SphereGeometry(0.072, 10, 8));
+  handGeo.scale(0.88, 1.05, 0.92);
+
   const makeArm = (side: -1 | 1): THREE.Group => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.34, 1.24, 0);
-    const armGeo = track(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10));
-    const arm = new THREE.Mesh(armGeo, tunicMat);
-    arm.position.y = -0.22;
-    arm.castShadow = true;
-    shoulder.add(arm);
+    shoulder.position.set(side * 0.305, 0.54, 0);
+    shoulder.rotation.z = side * 0.14;
 
-    const hand = new THREE.Mesh(track(new THREE.SphereGeometry(0.085, 10, 8)), skinMat);
-    hand.position.y = -0.45;
+    const sleeve = new THREE.Mesh(sleeveGeo, tunicMat);
+    sleeve.position.set(0, -0.08, 0);
+    sleeve.castShadow = true;
+    shoulder.add(sleeve);
+
+    const cuff = new THREE.Mesh(sleeveCuffGeo, leafTrimMat);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.set(0, -0.155, 0);
+    shoulder.add(cuff);
+
+    const forearm = new THREE.Mesh(forearmGeo, skinMat);
+    forearm.position.set(0, -0.31, 0);
+    forearm.castShadow = true;
+    shoulder.add(forearm);
+
+    const hand = new THREE.Mesh(handGeo, skinMat);
+    hand.position.set(0, -0.47, 0);
     shoulder.add(hand);
+
+    const thumb = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.02, 0.04, 4, 6)), skinMat);
+    thumb.position.set(-side * 0.048, -0.46, -0.032);
+    thumb.rotation.z = side * 0.55;
+    shoulder.add(thumb);
+
     return shoulder;
   };
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
-  bodyPivot.add(leftArm, rightArm);
+  torsoGroup.add(leftArm, rightArm);
 
-  // Head + Explorer Hat
+  // ---------------------------------------------------------------------------
+  // 7. CHARMING STYLIZED HEAD, EXPRESSIVE EYES, HAIR TUFTS, HAT & LEAF FEATHER
+  // ---------------------------------------------------------------------------
   const head = new THREE.Group();
-  head.position.y = 1.66;
-  const skull = new THREE.Mesh(track(new THREE.SphereGeometry(0.25, 14, 12)), skinMat);
+  head.position.set(0, 0.94, 0);
+  torsoGroup.add(head);
+
+  const skullGeo = track(new THREE.SphereGeometry(0.27, 18, 14));
+  skullGeo.scale(1.06, 0.97, 1.01);
+  const skull = new THREE.Mesh(skullGeo, skinMat);
   skull.castShadow = true;
   head.add(skull);
 
-  // Expressive eyes facing -Z forward
-  const eyeGeo = track(new THREE.SphereGeometry(0.032, 8, 8));
-  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(-0.085, 0.02, -0.225);
-  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(0.085, 0.02, -0.225);
-  head.add(eyeL, eyeR);
+  // Cute rounded ears
+  const earGeo = track(new THREE.SphereGeometry(0.068, 8, 8));
+  earGeo.scale(0.55, 1.05, 0.85);
+  [-1, 1].forEach((side) => {
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.position.set(side * 0.278, -0.02, 0.01);
+    head.add(ear);
+  });
 
-  // Wide-brimmed explorer hat
-  const hatBrim = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.48, 0.055, 18)), hatMat);
-  hatBrim.position.y = 0.14;
-  hatBrim.rotation.x = -0.05;
-  hatBrim.castShadow = true;
-  head.add(hatBrim);
+  // Expressive oversized glossy amber/brown eyes with crisp white catchlights (facing -Z)
+  [-1, 1].forEach((side) => {
+    const ex = side * 0.098;
+    const sclera = new THREE.Mesh(track(new THREE.SphereGeometry(0.056, 10, 10)), eyeWhiteMat);
+    sclera.scale.set(1.0, 1.08, 0.65);
+    sclera.position.set(ex, 0.015, -0.242);
 
-  const hatCrown = new THREE.Mesh(track(new THREE.CylinderGeometry(0.2, 0.25, 0.22, 14)), hatMat);
-  hatCrown.position.y = 0.26;
-  hatCrown.castShadow = true;
-  head.add(hatCrown);
+    const iris = new THREE.Mesh(track(new THREE.SphereGeometry(0.041, 10, 10)), irisMat);
+    iris.scale.set(1.0, 1.06, 0.6);
+    iris.position.set(ex, 0.012, -0.264);
 
-  const hatBand = new THREE.Mesh(track(new THREE.CylinderGeometry(0.252, 0.256, 0.05, 14)), leatherMat);
-  hatBand.position.y = 0.185;
+    const pupil = new THREE.Mesh(track(new THREE.SphereGeometry(0.026, 8, 8)), pupilMat);
+    pupil.scale.set(1.0, 1.0, 0.5);
+    pupil.position.set(ex, 0.012, -0.28);
+
+    const glint = new THREE.Mesh(track(new THREE.SphereGeometry(0.013, 6, 6)), glintMat);
+    glint.position.set(ex + 0.016, 0.028, -0.292);
+
+    // Warm arched eyebrows
+    const brow = new THREE.Mesh(
+      track(new THREE.CapsuleGeometry(0.018, 0.062, 4, 6)),
+      hairMat,
+    );
+    brow.rotation.z = Math.PI / 2 - side * 0.14;
+    brow.position.set(ex, 0.098, -0.252);
+
+    // Soft rosy blush cheeks
+    const cheek = new THREE.Mesh(track(new THREE.SphereGeometry(0.052, 8, 8)), cheekMat);
+    cheek.scale.set(1.15, 0.62, 0.35);
+    cheek.position.set(side * 0.155, -0.055, -0.222);
+
+    head.add(sclera, iris, pupil, glint, brow, cheek);
+  });
+
+  // Cute rounded button nose & subtle warm smile arc
+  const nose = new THREE.Mesh(track(new THREE.SphereGeometry(0.036, 8, 8)), skinMat);
+  nose.scale.set(1.08, 0.85, 1.15);
+  nose.position.set(0, -0.038, -0.278);
+  head.add(nose);
+
+  const smile = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.052, 0.01, 6, 12, Math.PI * 0.72)),
+    leatherMat,
+  );
+  smile.position.set(0, -0.088, -0.248);
+  smile.rotation.z = Math.PI + (Math.PI - Math.PI * 0.72) * 0.5;
+  smile.rotation.x = 0.2;
+  head.add(smile);
+
+  // Layered fluffy chestnut-brown hair dome + tufts peeking beneath the hat brim
+  const hairCap = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.282, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+    hairMat,
+  );
+  hairCap.position.set(0, 0.03, 0.02);
+  hairCap.castShadow = true;
+  head.add(hairCap);
+
+  const tuftGeo = track(new THREE.ConeGeometry(0.068, 0.16, 7));
+  const tuftDefs: [number, number, number, number, number, number][] = [
+    [-0.14, 0.11, -0.24, -0.55, 0, 0.45],
+    [-0.04, 0.12, -0.26, -0.62, 0, 0.15],
+    [0.06, 0.115, -0.255, -0.58, 0, -0.18],
+    [0.15, 0.1, -0.23, -0.52, 0, -0.45],
+    [-0.25, 0.03, -0.1, -0.15, 0, 0.9],
+    [-0.26, 0.01, 0.06, 0.15, 0, 1.05],
+    [0.25, 0.03, -0.1, -0.15, 0, -0.9],
+    [0.26, 0.01, 0.06, 0.15, 0, -1.05],
+    [-0.12, -0.06, 0.26, 0.85, 0, 0.35],
+    [0.0, -0.07, 0.28, 0.92, 0, 0],
+    [0.12, -0.06, 0.26, 0.85, 0, -0.35],
+  ];
+  tuftDefs.forEach(([x, y, z, rx, ry, rz]) => {
+    const tuft = new THREE.Mesh(tuftGeo, hairMat);
+    tuft.position.set(x, y, z);
+    tuft.rotation.set(rx, ry, rz);
+    head.add(tuft);
+  });
+
+  // Wide-brimmed explorer hat sculpted from a single smooth curved LatheGeometry
+  const hatProfile = [
+    new THREE.Vector2(0.0, 0.43),
+    new THREE.Vector2(0.11, 0.425),
+    new THREE.Vector2(0.19, 0.39),
+    new THREE.Vector2(0.245, 0.28),
+    new THREE.Vector2(0.275, 0.175),
+    new THREE.Vector2(0.39, 0.145),
+    new THREE.Vector2(0.495, 0.115),
+    new THREE.Vector2(0.515, 0.1),
+    new THREE.Vector2(0.48, 0.092),
+    new THREE.Vector2(0.34, 0.125),
+    new THREE.Vector2(0.24, 0.145),
+  ];
+  const hatGeo = track(new THREE.LatheGeometry(hatProfile, 26));
+  const hat = new THREE.Mesh(hatGeo, hatMat);
+  hat.position.set(0, -0.02, 0.01);
+  hat.rotation.x = -0.08;
+  hat.castShadow = true;
+  hat.receiveShadow = true;
+  head.add(hat);
+
+  // Hat band (changes accent color per rival!)
+  const bandGeo = track(new THREE.TorusGeometry(0.272, 0.026, 8, 22));
+  const hatBand = new THREE.Mesh(bandGeo, hatBandMat);
+  hatBand.rotation.x = Math.PI / 2 - 0.08;
+  hatBand.position.set(0, 0.175, 0.01);
   head.add(hatBand);
 
-  const hatBadge = new THREE.Mesh(track(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 10)), brassMat);
-  hatBadge.rotation.x = Math.PI / 2;
-  hatBadge.position.set(0, 0.21, -0.255);
-  head.add(hatBadge);
-
-  bodyPivot.add(head);
+  // Bright spring-green leaf feather tucked jauntily into the right side of the hat band
+  const featherShape = new THREE.Shape();
+  featherShape.moveTo(0, 0);
+  featherShape.quadraticCurveTo(0.08, 0.08, 0.06, 0.22);
+  featherShape.quadraticCurveTo(0.015, 0.29, 0, 0.31);
+  featherShape.quadraticCurveTo(-0.025, 0.28, -0.055, 0.2);
+  featherShape.quadraticCurveTo(-0.075, 0.07, 0, 0);
+  const featherGeo = track(
+    new THREE.ExtrudeGeometry(featherShape, {
+      depth: 0.014,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.005,
+      bevelThickness: 0.005,
+    }),
+  );
+  const hatLeaf = new THREE.Mesh(featherGeo, featherMat);
+  hatLeaf.position.set(0.265, 0.18, -0.02);
+  hatLeaf.rotation.set(-0.22, -0.35, -0.58);
+  hatLeaf.castShadow = true;
+  head.add(hatLeaf);
 
   return {
     root,
     bodyPivot,
+    torsoGroup,
     head,
     leftArm,
     rightArm,
     leftLeg,
     rightLeg,
     scarfTail,
+    lanternPivot,
+    lanternLight,
+    hatLeaf,
     dispose: () => disposables.forEach((d) => d.dispose()),
   };
 }
@@ -1149,14 +1664,11 @@ export function createGodRays(): {
   });
 
   const shafts: [number, number, number, number, number, number][] = [
-    [-9.5, 18.5, 6.2, 0.18, 0.16, 1.08],
-    [10.2, 19.0, -4.5, 0.16, 0.21, 0.96],
-    [2.8, 19.5, 10.6, 0.19, 0.14, 1.15],
-    [-5.8, 18.8, -10.8, 0.15, 0.2, 1.02],
-    [14.8, 18.0, 8.8, 0.17, 0.18, 0.88],
-    [-15.2, 18.2, -3.2, 0.2, 0.15, 0.92],
-    [5.6, 20.0, -14.2, 0.16, 0.19, 1.06],
-    [-3.4, 20.5, 1.8, 0.14, 0.17, 1.2],
+    [-8.8, 19.0, 2.5, 0.2, 0.24, 1.15],
+    [9.4, 19.5, -2.2, 0.18, 0.22, 1.05],
+    [1.6, 20.0, 7.8, 0.19, 0.2, 1.18],
+    [-4.6, 19.2, -10.4, 0.16, 0.25, 1.08],
+    [12.2, 18.8, -11.6, 0.17, 0.23, 0.98],
   ];
   shafts.forEach(([x, y, z, rx, rz, scale], idx) => {
     const ray = new THREE.Mesh(geo, mat);

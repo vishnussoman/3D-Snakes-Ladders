@@ -2,7 +2,7 @@ import { ARENA_PLAYABLE_RADIUS, getFloorHeight, type ArenaData } from './arenaLa
 import type { ArcRamp, BounceMushroom, RibbonBridge } from './types';
 
 export const PLAYER_RADIUS = 0.42;
-export const PLAYER_FOOT_MARGIN = 0.28;
+export const PLAYER_FOOT_MARGIN = 0.02;
 export const STEP_UP_HEIGHT = 0.72;
 
 export interface GroundHit {
@@ -57,19 +57,22 @@ export function querySupportSurface(
   allowStepUp: boolean,
   out: GroundHit,
 ): GroundHit {
+  if (!Number.isFinite(x)) x = 0;
+  if (!Number.isFinite(z)) z = arena.spawn.z;
+  if (!Number.isFinite(currentFootY)) currentFootY = getFloorHeight(x, z);
   const floorY = getFloorHeight(x, z);
   let bestY = floorY;
   let bestId = 'floor';
 
   const maxReachY = allowStepUp ? currentFootY + STEP_UP_HEIGHT : currentFootY + 0.12;
 
-  // 1. Circular / Ring Platforms
+  // 1. Circular / Ring Platforms (tightened slightly so boots stay seated inside the rim)
   for (let i = 0; i < arena.disks.length; i++) {
     const d = arena.disks[i];
     if (d.topY > maxReachY || d.topY < bestY) continue;
     const dist = Math.hypot(x - d.cx, z - d.cz);
-    if (dist <= d.radius + PLAYER_FOOT_MARGIN) {
-      if (d.innerHoleRadius && dist < d.innerHoleRadius - 0.15) continue;
+    if (dist <= d.radius - 0.16) {
+      if (d.innerHoleRadius && dist < d.innerHoleRadius + 0.16) continue;
       bestY = d.topY;
       bestId = d.id;
     }
@@ -192,17 +195,23 @@ export function queryShadowSurfaceY(
 }
 
 /**
- * Push player horizontally out of solid tree trunks and keep them inside the natural bowl rim.
+ * Push player horizontally out of solid tree trunks & boulders and keep them inside the natural bowl rim.
+ * Sanitizes NaN/Infinity coordinates defensively.
  */
 export function resolveHorizontalCollisions(
   arena: ArenaData,
   pos: { x: number; y: number; z: number },
 ): void {
-  // 1. Solid tree trunks (tapered cylinder radius at player's elevation)
+  if (!Number.isFinite(pos.x)) pos.x = 0;
+  if (!Number.isFinite(pos.z)) pos.z = arena.spawn.z;
+  if (!Number.isFinite(pos.y)) pos.y = getFloorHeight(pos.x, pos.z);
+
+  // 1. Solid tree trunks (tapered cylinder radius adjusted for trunk base elevation)
   for (let i = 0; i < arena.trunks.length; i++) {
     const t = arena.trunks[i];
-    if (pos.y > t.height) continue;
-    const hRatio = Math.max(0, Math.min(1, pos.y / t.height));
+    const baseY = getFloorHeight(t.x, t.z);
+    if (pos.y > baseY + t.height) continue;
+    const hRatio = Math.max(0, Math.min(1, (pos.y - baseY) / Math.max(0.1, t.height)));
     const trunkR = t.radiusBottom + (t.radiusTop - t.radiusBottom) * hRatio;
     const minDist = trunkR + PLAYER_RADIUS;
 
@@ -221,7 +230,28 @@ export function resolveHorizontalCollisions(
     }
   }
 
-  // 2. Natural forest bowl boundary
+  // 2. Solid rocks inside the playable bowl
+  for (let i = 0; i < arena.rocks.length; i++) {
+    const rk = arena.rocks[i];
+    if (pos.y > rk.y + rk.scaleY * 1.1) continue;
+    const rockR = Math.max(rk.scaleX, rk.scaleZ) * 0.72;
+    const minDist = rockR + PLAYER_RADIUS;
+    const dx = pos.x - rk.x;
+    const dz = pos.z - rk.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minDist * minDist) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 1e-4) {
+        const push = (minDist - dist) / dist;
+        pos.x += dx * push;
+        pos.z += dz * push;
+      } else {
+        pos.z += minDist;
+      }
+    }
+  }
+
+  // 3. Natural forest bowl boundary
   const r = Math.hypot(pos.x, pos.z);
   if (r > ARENA_PLAYABLE_RADIUS) {
     const s = ARENA_PLAYABLE_RADIUS / r;

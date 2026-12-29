@@ -161,95 +161,83 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextures {
   const moss = setupRepeat(new THREE.CanvasTexture(mossC), 16, 16, maxAniso, true);
   const mossBump = setupRepeat(new THREE.CanvasTexture(mossBC), 16, 16, maxAniso, false);
 
-  // 2. Tree Bark: deep rough vertical grooves, cross-fissures, knots & moss patches
+  // 2. Tree Bark: smooth stylized vertical wood grain with soft organic fissures & feathered moss
   const barkSize = 512;
   const [barkC, bCtx] = makeCanvas(barkSize);
   const [barkBC, bbCtx] = makeCanvas(barkSize);
 
-  bCtx.fillStyle = '#4e392a';
+  const barkBase = bCtx.createLinearGradient(0, 0, barkSize, 0);
+  barkBase.addColorStop(0.0, '#5a4232');
+  barkBase.addColorStop(0.25, '#664c3a');
+  barkBase.addColorStop(0.5, '#543e2f');
+  barkBase.addColorStop(0.75, '#6a503d');
+  barkBase.addColorStop(1.0, '#5a4232');
+  bCtx.fillStyle = barkBase;
   bCtx.fillRect(0, 0, barkSize, barkSize);
-  bbCtx.fillStyle = '#707070';
+  bbCtx.fillStyle = '#808080';
   bbCtx.fillRect(0, 0, barkSize, barkSize);
 
-  // Vertical bark ridges with wavy organic drift
-  for (let x = 0; x < barkSize; x += 6) {
-    const wave = Math.sin(x * 0.12) * 14 + (rng() - 0.5) * 18;
-    const r = Math.min(255, Math.max(0, 76 + wave));
-    const g = Math.min(255, Math.max(0, 56 + wave * 0.78));
-    const b = Math.min(255, Math.max(0, 41 + wave * 0.62));
-    bCtx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
-    bCtx.fillRect(x, 0, 6, barkSize);
+  // Soft wide painterly vertical ridges (smooth gradients, zero blocky pixel steps)
+  for (let i = 0; i < 28; i++) {
+    const x = rng() * barkSize;
+    const w = 14 + rng() * 28;
+    const lighter = rng() > 0.45;
+    const rg = bCtx.createLinearGradient(x - w, 0, x + w, 0);
+    rg.addColorStop(0, 'rgba(0,0,0,0)');
+    rg.addColorStop(0.5, lighter ? 'rgba(130, 99, 75, 0.22)' : 'rgba(42, 29, 20, 0.24)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    bCtx.fillStyle = rg;
+    bCtx.fillRect(x - w, 0, w * 2, barkSize);
 
-    const bVal = Math.min(255, Math.max(0, 120 + wave * 2.2)) | 0;
-    bbCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
-    bbCtx.fillRect(x, 0, 6, barkSize);
+    const bg = bbCtx.createLinearGradient(x - w, 0, x + w, 0);
+    bg.addColorStop(0, 'rgba(128,128,128,0)');
+    bg.addColorStop(0.5, lighter ? 'rgba(168,168,168,0.22)' : 'rgba(92,92,92,0.22)');
+    bg.addColorStop(1, 'rgba(128,128,128,0)');
+    bbCtx.fillStyle = bg;
+    bbCtx.fillRect(x - w, 0, w * 2, barkSize);
   }
 
-  // Deep vertical grooves / fissures
-  for (let i = 0; i < 340; i++) {
-    const x = rng() * barkSize;
-    let cx = x;
-    let cy = rng() * barkSize;
-    const segs = 5 + Math.floor(rng() * 7);
-    const dark = rng() < 0.72;
-    bCtx.strokeStyle = dark ? 'rgba(22, 14, 9, 0.58)' : 'rgba(130, 99, 72, 0.28)';
-    bCtx.lineWidth = 1.5 + rng() * 3.8;
-    bbCtx.strokeStyle = dark ? 'rgba(20, 20, 20, 0.7)' : 'rgba(220, 220, 220, 0.42)';
+  // Gentle flowing vertical bark grooves using smooth quadratic curves
+  bCtx.lineCap = 'round';
+  bbCtx.lineCap = 'round';
+  for (let i = 0; i < 95; i++) {
+    const sx = rng() * barkSize;
+    const sy = rng() * barkSize;
+    const len = 55 + rng() * 140;
+    const drift = (rng() - 0.5) * 18;
+    const dark = rng() < 0.68;
+    bCtx.strokeStyle = dark ? 'rgba(38, 25, 17, 0.26)' : 'rgba(148, 118, 88, 0.16)';
+    bCtx.lineWidth = 2.0 + rng() * 3.5;
+    bbCtx.strokeStyle = dark ? 'rgba(72, 72, 72, 0.35)' : 'rgba(175, 175, 175, 0.25)';
     bbCtx.lineWidth = bCtx.lineWidth;
 
     bCtx.beginPath();
-    bbCtx.beginPath();
-    bCtx.moveTo(cx, cy);
-    bbCtx.moveTo(cx, cy);
-    for (let s = 0; s < segs; s++) {
-      cx += (rng() - 0.5) * 9;
-      cy += 12 + rng() * 22;
-      bCtx.lineTo(cx, cy);
-      bbCtx.lineTo(cx, cy);
-    }
+    bCtx.moveTo(sx, sy);
+    bCtx.quadraticCurveTo(sx + drift, sy + len * 0.5, sx + (rng() - 0.5) * 8, sy + len);
     bCtx.stroke();
+
+    bbCtx.beginPath();
+    bbCtx.moveTo(sx, sy);
+    bbCtx.quadraticCurveTo(sx + drift, sy + len * 0.5, sx + (rng() - 0.5) * 8, sy + len);
     bbCtx.stroke();
   }
 
-  // Bark knots
-  for (let i = 0; i < 12; i++) {
+  // Subtle feathered moss washes softly hugging the bark
+  for (let i = 0; i < 24; i++) {
     const x = rng() * barkSize;
     const y = rng() * barkSize;
-    const rx = 8 + rng() * 10;
-    const ry = 14 + rng() * 16;
-    bCtx.fillStyle = 'rgba(30, 19, 12, 0.65)';
+    const r = 18 + rng() * 36;
+    const mg = bCtx.createRadialGradient(x, y, 2, x, y, r);
+    mg.addColorStop(0, 'rgba(84, 128, 82, 0.28)');
+    mg.addColorStop(1, 'rgba(84, 128, 82, 0)');
+    bCtx.fillStyle = mg;
     bCtx.beginPath();
-    bCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    bCtx.ellipse(x, y, r * 0.72, r * 1.35, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
     bCtx.fill();
-    bCtx.strokeStyle = 'rgba(118, 88, 62, 0.45)';
-    bCtx.lineWidth = 2.5;
-    bCtx.stroke();
-    bbCtx.fillStyle = 'rgba(35, 35, 35, 0.6)';
-    bbCtx.beginPath();
-    bbCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-    bbCtx.fill();
   }
 
-  // Organic creeping moss & lichen patches on bark
-  for (let i = 0; i < 65; i++) {
-    const x = rng() * barkSize;
-    const y = rng() * barkSize;
-    const r = 8 + rng() * 24;
-    const hue = 96 + rng() * 34;
-    bCtx.fillStyle = `hsla(${hue}, ${36 + rng() * 18}%, ${30 + rng() * 14}%, 0.42)`;
-    bCtx.beginPath();
-    bCtx.ellipse(x, y, r * 0.72, r * 1.15, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
-    bCtx.fill();
-    for (let d = 0; d < 10; d++) {
-      bCtx.fillStyle = `hsla(${hue + 8}, 45%, ${40 + rng() * 12}%, 0.36)`;
-      bCtx.beginPath();
-      bCtx.arc(x + (rng() - 0.5) * r, y + (rng() - 0.5) * r * 1.4, 2 + rng() * 3.5, 0, Math.PI * 2);
-      bCtx.fill();
-    }
-  }
-
-  const bark = setupRepeat(new THREE.CanvasTexture(barkC), 2, 4, maxAniso, true);
-  const barkBump = setupRepeat(new THREE.CanvasTexture(barkBC), 2, 4, maxAniso, false);
+  const bark = setupRepeat(new THREE.CanvasTexture(barkC), 1, 2, maxAniso, true);
+  const barkBump = setupRepeat(new THREE.CanvasTexture(barkBC), 1, 2, maxAniso, false);
 
   // 3. Gilded ancient bark for the Golden Canopy Tree
   const [gbC, gbCtx] = makeCanvas(256);

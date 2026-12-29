@@ -157,6 +157,7 @@ interface ActiveGift {
   phase: number;
   isDecoy: boolean;
   isRainDrop: boolean;
+  isBonusRainGift?: boolean;
   ownerId: string | null;
   fallY?: number;
   targetY?: number;
@@ -174,6 +175,7 @@ interface ActiveVine {
   tz: number;
   life: number;
   maxLife: number;
+  isWelcomeVine?: boolean;
   dispose: () => void;
 }
 
@@ -447,6 +449,9 @@ export class GameEngine {
   private walkCycle = 0;
   private footstepTimer = 0;
   private landingSquash = 0;
+  private landingSquashVel = 0;
+  private lanternAngleX = 0;
+  private lanternAngleZ = 0;
   private elapsed = 0;
   private ladderRide: RideState | null = null;
   private snakeKnock: KnockState | null = null;
@@ -547,9 +552,9 @@ export class GameEngine {
       const bloomScale = this.isMobile ? 0.5 : 1;
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(viewW * bloomScale)), Math.max(1, Math.floor(viewH * bloomScale))),
-        0.65, // strength
-        0.5,  // radius
-        0.78, // threshold
+        0.24, // subtle strength — no radioactive glare
+        0.35, // tight cinematic radius
+        0.92, // high threshold — only emissive gifts, fireflies, and Spirit Vines bloom
       );
       this.bloomPass.enabled = this.quality === 'high';
       this.composer.addPass(this.bloomPass);
@@ -831,7 +836,7 @@ export class GameEngine {
   private clearDynamicEntities(): void {
     for (let i = this.gifts.length - 1; i >= 0; i--) {
       const g = this.gifts[i];
-      if (g.isDecoy || g.isRainDrop) {
+      if (g.isDecoy || g.isRainDrop || g.isBonusRainGift) {
         this.scene.remove(g.rig.root);
         g.rig.dispose();
         this.gifts.splice(i, 1);
@@ -934,6 +939,8 @@ export class GameEngine {
     this.camDistance = 8.4;
     this.camLandingBounce = 0;
     this.camLandingVel = 0;
+    this.landingSquash = 0;
+    this.landingSquashVel = 0;
     this.currentTier = 'floor';
     this.isGrounded = true;
     this.ladderRide = null;
@@ -941,8 +948,52 @@ export class GameEngine {
     this.stunTimer = 0;
     this.stamina = 100;
     this.isExhausted = false;
+    this.isSprinting = false;
+    this.walkCycle = 0;
     this.explorer.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.explorer.root.rotation.set(0, 0, 0);
+    this.explorer.bodyPivot.position.set(0, 0, 0);
+    this.explorer.bodyPivot.rotation.set(0, 0, 0);
+    this.explorer.bodyPivot.scale.set(1, 1, 1);
+    this.explorer.torsoGroup.rotation.set(0, 0, 0);
+    this.explorer.head.rotation.set(0, 0, 0);
+    this.explorer.leftArm.rotation.set(0, 0, 0);
+    this.explorer.rightArm.rotation.set(0, 0, 0);
+    this.explorer.leftLeg.rotation.set(0, 0, 0);
+    this.explorer.rightLeg.rotation.set(0, 0, 0);
+    this.stunHalo.visible = false;
+  }
+
+  private resetMatchRuntimeState(): void {
+    this.currentPhase = 'dawn';
+    this.podiumData = null;
+    this.podiumRig.group.visible = false;
+    this.leaderId = null;
+    this.goldenCrown.group.visible = false;
+    this.slowMoTimer = 0;
+    this.camShakeAmp = 0;
+    this.camShakeZoom = 0;
+    this.goldenFlash = 0;
+    this.orbCombo = 0;
+    this.orbComboTimer = 0;
+    this.pendingOpenTap = false;
+    this.prevVirtualJump = false;
+    this.prevVirtualOpen = false;
+    this.nearbyGift = null;
+    this.lastHijackedVineId = -1;
+    this.virtualInput.moveX = 0;
+    this.virtualInput.moveY = 0;
+    this.virtualInput.sprint = false;
+    this.virtualInput.jumpPressed = false;
+    this.virtualInput.openPressed = false;
+    this.virtualInput.inspectHeld = false;
+    this.trailNodes.forEach((n) => (n.life = 0));
+    this.clearDynamicEntities();
+    this.playerStats = { score: 0, snakeBites: 0, ladderClimbs: 0, orbsStolen: 0, highRiskOpened: 0 };
+    this.hasMongooseCharm = false;
+    this.decoyCount = 0;
+    this.playerShieldMesh.visible = false;
+    this.resetPlayerPosition();
   }
 
   public startMatch(durationMode: MatchDurationMode, botCount: number): void {
@@ -961,26 +1012,20 @@ export class GameEngine {
     this.totalDuration = durationMode === 'quick' ? 180 : 360;
     this.timeRemaining = this.totalDuration;
     this.activeBotCount = Math.max(3, Math.min(5, botCount));
-    this.currentPhase = 'dawn';
     this.matchState = 'playing';
-    this.podiumData = null;
-    this.podiumRig.group.visible = false;
     this.giftRainTimer = 4.0;
-    this.leaderId = null;
-    this.goldenCrown.group.visible = false;
-    this.slowMoTimer = 0;
-    this.camShakeAmp = 0;
-    this.camShakeZoom = 0;
-    this.goldenFlash = 0;
-    this.trailNodes.forEach((n) => (n.life = 0));
+    this.contactShadowMesh.visible = true;
 
-    this.clearDynamicEntities();
+    this.resetMatchRuntimeState();
+
     this.gifts.forEach((g) => {
       g.active = true;
       g.respawnTimer = 0;
       g.inspectProgress = 0;
       g.revealedOutcome = null;
       g.tellTimer = 0;
+      g.tellSpawnAcc = 0;
+      g.rig.root.position.set(g.spawn.x, g.spawn.y, g.spawn.z);
       const rolled = rollGiftOutcome(g.spawn.kind);
       g.outcome = rolled.outcome;
       g.pointsDelta = rolled.pointsDelta;
@@ -989,11 +1034,7 @@ export class GameEngine {
       g.rig.root.visible = true;
     });
 
-    this.playerStats = { score: 0, snakeBites: 0, ladderClimbs: 0, orbsStolen: 0, highRiskOpened: 0 };
-    this.hasMongooseCharm = false;
-    this.decoyCount = 0;
-    this.playerShieldMesh.visible = false;
-    this.resetPlayerPosition();
+    this.spawnWelcomeSpiritVine();
     this.spawnBots(this.activeBotCount);
 
     this.pushPopup('GOLDEN HOUR', 0, 4.5, 16, '#ffbe76', '3-TIER MATCH START', 2.2);
@@ -1002,12 +1043,37 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private spawnWelcomeSpiritVine(): void {
+    // Offset slightly off the straight spawn-to-gift sightline so bots don't gang-rush or hijack unexpectedly
+    const vx = -4.6;
+    const vz = 11.2;
+    const vy = getFloorHeight(vx, vz);
+    const dest = this.findSafeTierLanding('canopy', vx, vz);
+    const vineHeight = Math.max(10, dest.y - vy + 1.8);
+    const vine = createSpiritVineLadder(vineHeight);
+    vine.group.position.set(vx, vy, vz);
+    this.scene.add(vine.group);
+    this.activeVines.push({
+      id: this.nextVineId++,
+      group: vine.group,
+      vines: vine.vines,
+      x: vx,
+      y: vy,
+      z: vz,
+      tx: dest.x,
+      ty: dest.y,
+      tz: dest.z,
+      life: 0,
+      maxLife: 180,
+      isWelcomeVine: true,
+      dispose: vine.dispose,
+    });
+  }
+
   public returnToMenu(): void {
     this.matchState = 'menu';
-    this.podiumData = null;
-    this.podiumRig.group.visible = false;
-    this.clearDynamicEntities();
-    this.resetPlayerPosition();
+    this.contactShadowMesh.visible = false;
+    this.resetMatchRuntimeState();
     this.spawnBots(this.activeBotCount);
     this.emitHud();
   }
@@ -1017,10 +1083,21 @@ export class GameEngine {
     this.sound.unlock();
     this.decoyCount--;
 
-    // Drop a fake glittering Faceted Prism right behind the explorer!
-    const bx = this.playerPos.x + Math.sin(this.playerYaw) * 2.1;
-    const bz = this.playerPos.z + Math.cos(this.playerYaw) * 2.1;
-    const by = queryShadowSurfaceY(this.arena, bx, bz, this.playerPos.y + 0.5);
+    // Drop a fake glittering Faceted Prism right behind the explorer, clamped onto valid solid ground
+    const tempPos = {
+      x: this.playerPos.x + Math.sin(this.playerYaw) * 2.1,
+      y: this.playerPos.y,
+      z: this.playerPos.z + Math.cos(this.playerYaw) * 2.1,
+    };
+    resolveHorizontalCollisions(this.arena, tempPos);
+    let bx = tempPos.x;
+    let bz = tempPos.z;
+    let by = queryShadowSurfaceY(this.arena, bx, bz, this.playerPos.y + 0.5);
+    if (!Number.isFinite(by) || Math.abs(by - this.playerPos.y) > 1.8) {
+      bx = this.playerPos.x;
+      bz = this.playerPos.z;
+      by = this.playerPos.y;
+    }
 
     const rig = createGiftMesh('prism');
     rig.root.position.set(bx, by, bz);
@@ -1173,12 +1250,13 @@ export class GameEngine {
     const mesh = new THREE.InstancedMesh(geo, this.materials.fern, list.length);
     mesh.receiveShadow = true;
     list.forEach((f, i) => {
-      _dummy.position.set(f.x, f.y - 0.05, f.z);
+      _dummy.position.set(f.x, f.y - 0.04, f.z);
       _dummy.rotation.set(0, f.rotation, 0);
-      _dummy.scale.setScalar(f.scale);
+      _dummy.scale.setScalar(f.scale * 0.85);
       _dummy.updateMatrix();
       mesh.setMatrixAt(i, _dummy.matrix);
-      _color.setHSL(0.31 + (i % 7) * 0.014, 0.46, 0.36 + (i % 4) * 0.045);
+      // Subtle modulation over the #1e4d3b deep moss base material
+      _color.setRGB(0.86 + (i % 4) * 0.045, 0.92 + (i % 5) * 0.03, 0.88 + (i % 3) * 0.04);
       mesh.setColorAt(i, _color);
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -1200,7 +1278,7 @@ export class GameEngine {
       _dummy.scale.set(g.scale, g.scale * (0.85 + (i % 5) * 0.08), g.scale);
       _dummy.updateMatrix();
       mesh.setMatrixAt(i, _dummy.matrix);
-      _color.setHSL(0.27 + (i % 9) * 0.011, 0.48, 0.34 + (i % 5) * 0.045);
+      _color.setHSL(0.3 + (i % 7) * 0.01, 0.42, 0.24 + (i % 4) * 0.032);
       mesh.setColorAt(i, _color);
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -1752,6 +1830,7 @@ export class GameEngine {
   private readonly handlePointerDown = (e: PointerEvent): void => {
     if (e.pointerType !== 'mouse') return;
     this.sound.unlock();
+    if (this.matchState !== 'playing') return;
     if (this.activePointerId !== null) return;
     this.activePointerId = e.pointerId;
     this.isDragging = true;
@@ -1761,6 +1840,7 @@ export class GameEngine {
 
   private readonly handlePointerMove = (e: PointerEvent): void => {
     if (e.pointerType !== 'mouse' || !this.isDragging || e.pointerId !== this.activePointerId) return;
+    if (this.matchState !== 'playing') return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -1780,11 +1860,15 @@ export class GameEngine {
 
   private readonly handleTouchStart = (e: TouchEvent): void => {
     this.sound.unlock();
+    if (this.matchState !== 'playing') return;
     if (this.activeTouchId !== null) return;
-    // Track the first free touch on the canvas (prefer right-side drags if multiple land simultaneously)
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    // Ignore accidental touches near the lower-left joystick deadzone so right-thumb camera drag stays free
     let chosen: Touch | null = null;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
+      if (t.clientX < vw * 0.34 && t.clientY > vh * 0.56) continue;
       if (!chosen || t.clientX > chosen.clientX) {
         chosen = t;
       }
@@ -1850,11 +1934,13 @@ export class GameEngine {
   };
 
   private findSafeTierLanding(tier: TierId, refX: number, refZ: number): { x: number; y: number; z: number } {
+    const safeRefX = Number.isFinite(refX) ? refX : 0;
+    const safeRefZ = Number.isFinite(refZ) ? refZ : 12;
     if (tier === 'floor') {
-      const r = Math.hypot(refX, refZ);
+      const r = Math.hypot(safeRefX, safeRefZ);
       const scale = r > 22 ? 20 / r : 1;
-      const x = r < 4.2 ? 0 : refX * scale;
-      const z = r < 4.2 ? 8.5 : refZ * scale;
+      const x = r < 4.2 ? 0 : safeRefX * scale;
+      const z = r < 4.2 ? 8.5 : safeRefZ * scale;
       return { x, y: getFloorHeight(x, z), z };
     }
     let best = this.arena.tierSpawnPoints[tier];
@@ -1862,11 +1948,11 @@ export class GameEngine {
     for (let i = 0; i < this.arena.disks.length; i++) {
       const d = this.arena.disks[i];
       if (d.tier !== tier || d.style === 'landing') continue;
-      const dist = Math.hypot(d.cx - refX, d.cz - refZ);
+      const dist = Math.hypot(d.cx - safeRefX, d.cz - safeRefZ);
       if (dist < bestDist) {
         bestDist = dist;
         if (d.innerHoleRadius) {
-          const ang = Math.atan2(refZ - d.cz, refX - d.cx);
+          const ang = Math.atan2(safeRefZ - d.cz, safeRefX - d.cx);
           const safeR = (d.innerHoleRadius + d.radius) * 0.55;
           best = { x: d.cx + Math.cos(ang) * safeR, y: d.topY, z: d.cz + Math.sin(ang) * safeR, yaw: 0 };
         } else {
@@ -1874,7 +1960,22 @@ export class GameEngine {
         }
       }
     }
-    return { x: best.x, y: best.y, z: best.z };
+    const landing = { x: best.x, y: best.y, z: best.z };
+    resolveHorizontalCollisions(this.arena, landing);
+    querySupportSurface(this.arena, landing.x, landing.z, best.y + 0.5, true, _hit);
+    landing.y = Number.isFinite(_hit.height) ? _hit.height : best.y;
+    return landing;
+  }
+
+  private sampleVineRide(ride: RideState, t: number, out: { x: number; y: number; z: number }): void {
+    // Rise straight up along the vertical Spirit Vine first, then arc cleanly onto the destination platform
+    const clampedT = Math.max(0, Math.min(1, t));
+    const uY = 1 - Math.pow(1 - clampedT, 2.35);
+    const hRaw = Math.max(0, (clampedT - 0.36) / 0.64);
+    const uXZ = hRaw * hRaw * (3 - 2 * hRaw);
+    out.x = THREE.MathUtils.lerp(ride.sx, ride.tx, uXZ);
+    out.z = THREE.MathUtils.lerp(ride.sz, ride.tz, uXZ);
+    out.y = THREE.MathUtils.lerp(ride.sy, ride.ty, uY);
   }
 
   private getMultiplier(): number {
@@ -1887,6 +1988,12 @@ export class GameEngine {
     if (bot && (bot.ladderRide || bot.snakeKnock)) return;
 
     const actorId = bot ? bot.profile.id : 'player';
+    if (gift.isDecoy && gift.ownerId === actorId) return;
+
+    if (!bot) {
+      this.virtualInput.inspectHeld = false;
+    }
+
     const actorPos = bot ? bot.pos : this.playerPos;
     const actorTier = bot ? bot.tier : this.currentTier;
     const stats = bot ? bot.stats : this.playerStats;
@@ -2181,8 +2288,8 @@ export class GameEngine {
   }
 
   private spawnGoldenTreeRainGift(): void {
-    // Limit active rain drops so scene stays snappy & clean
-    const activeRain = this.gifts.filter((g) => g.isRainDrop && g.active).length;
+    // Cap total active bonus rain gifts (both falling and landed) at 6
+    const activeRain = this.gifts.filter((g) => (g.isBonusRainGift || g.isRainDrop) && g.active).length;
     if (activeRain >= 6) return;
 
     const tierPick = Math.random();
@@ -2237,6 +2344,7 @@ export class GameEngine {
       phase: Math.random() * 6,
       isDecoy: false,
       isRainDrop: true,
+      isBonusRainGift: true,
       ownerId: null,
       fallY: startY,
       targetY,
@@ -2322,6 +2430,8 @@ export class GameEngine {
     this.podiumData = { standings, superlatives, durationMode: this.durationMode };
 
     this.podiumRig.group.visible = true;
+    this.contactShadowMesh.visible = false;
+    this.virtualInput.inspectHeld = false;
     // Place Top 3 actual explorer rigs on Gold (0), Silver (1), Bronze (2) pedestals!
     const top3 = standings.slice(0, 3);
     top3.forEach((entry, rankIdx) => {
@@ -2402,7 +2512,7 @@ export class GameEngine {
     for (let i = this.gifts.length - 1; i >= 0; i--) {
       const g = this.gifts[i];
       if (!g.active) {
-        if (g.isDecoy || g.isRainDrop) {
+        if (g.isDecoy || g.isRainDrop || g.isBonusRainGift) {
           this.scene.remove(g.rig.root);
           g.rig.dispose();
           this.gifts.splice(i, 1);
@@ -2517,7 +2627,7 @@ export class GameEngine {
         g.rig.root.position.x = g.spawn.x;
       }
 
-      if (this.matchState === 'playing') {
+      if (this.matchState === 'playing' && !(g.isDecoy && g.ownerId === 'player')) {
         const dy = Math.abs(this.playerPos.y - g.spawn.y);
         if (dy <= 3.0) {
           const dx = this.playerPos.x - g.spawn.x;
@@ -2532,6 +2642,10 @@ export class GameEngine {
     }
 
     this.nearbyGift = bestGift;
+    if (!bestGift) {
+      this.virtualInput.inspectHeld = false;
+    }
+
     for (let i = 0; i < this.gifts.length; i++) {
       const g = this.gifts[i];
       const mat = g.rig.groundRing.material as THREE.MeshBasicMaterial;
@@ -2541,6 +2655,8 @@ export class GameEngine {
       } else {
         mat.opacity = 0.24;
         g.rig.groundRing.scale.setScalar(1.0);
+        // Always decay inspect progress on non-selected gifts so rings never freeze
+        g.inspectProgress = Math.max(0, g.inspectProgress - dt * 2.4);
       }
     }
 
@@ -2721,6 +2837,21 @@ export class GameEngine {
   }
 
   private updateBots(dt: number): void {
+    // Keep winning bots celebrating on the 3D Victory Podium instead of snapping back to the forest floor
+    if (this.matchState === 'podium') {
+      for (let i = 0; i < this.bots.length; i++) {
+        const b = this.bots[i];
+        b.rig.bodyPivot.position.y = Math.abs(Math.sin(this.elapsed * 4.2 + i * 0.9)) * 0.12;
+        b.rig.leftArm.rotation.x = -2.3 + Math.sin(this.elapsed * 5.8 + i) * 0.25;
+        b.rig.rightArm.rotation.x = -2.3 - Math.sin(this.elapsed * 5.8 + i) * 0.25;
+        b.rig.lanternPivot.rotation.x = Math.sin(this.elapsed * 5.0 + i) * 0.18;
+        b.rig.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 5.6 + i) * 0.08;
+        b.shieldMesh.visible = false;
+        b.stunHalo.visible = false;
+      }
+      return;
+    }
+
     const isPlaying = this.matchState === 'playing';
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
@@ -2730,18 +2861,20 @@ export class GameEngine {
       if (b.ladderRide) {
         const r = b.ladderRide;
         r.elapsed += dt;
-        const t = Math.min(1, r.elapsed / r.duration);
-        const ease = 1 - Math.pow(1 - t, 3);
-        b.pos.x = THREE.MathUtils.lerp(r.sx, r.tx, ease);
-        b.pos.y = THREE.MathUtils.lerp(r.sy, r.ty, ease);
-        b.pos.z = THREE.MathUtils.lerp(r.sz, r.tz, ease);
+        const t = Math.min(1, r.elapsed / Math.max(0.05, r.duration));
+        this.sampleVineRide(r, t, b.pos);
         b.rig.root.position.set(b.pos.x, b.pos.y, b.pos.z);
         b.rig.root.rotation.y += dt * 7;
         b.tier = getTierFromY(b.pos.y);
         if (t >= 1) {
+          resolveHorizontalCollisions(this.arena, b.pos);
+          querySupportSurface(this.arena, b.pos.x, b.pos.z, r.ty + 0.5, true, _hit);
+          b.pos.y = Number.isFinite(_hit.height) ? _hit.height : r.ty;
+          b.tier = getTierFromY(b.pos.y);
           b.ladderRide = null;
           b.isGrounded = true;
           b.thinkTimer = 0.2;
+          this.spawnBurst(b.pos.x, b.pos.y + 0.2, b.pos.z, 10, 2.8, 0x4df2c5);
         }
         continue;
       }
@@ -2790,6 +2923,15 @@ export class GameEngine {
         }
       }
 
+      // Validate existing target gift still matches bot's current tier
+      if (b.targetGiftId) {
+        const existingTarget = this.gifts.find((g) => g.spawn.id === b.targetGiftId && g.active && !g.isRainDrop);
+        if (!existingTarget || existingTarget.spawn.tier !== b.tier) {
+          b.targetGiftId = null;
+          b.thinkTimer = 0;
+        }
+      }
+
       // Decision making when playing
       if (b.thinkTimer <= 0) {
         b.thinkTimer = 0.55 + Math.random() * 0.5;
@@ -2813,11 +2955,12 @@ export class GameEngine {
             b.targetX = bestOrb.x;
             b.targetZ = bestOrb.z;
           } else {
-            // 2. Hijack active Spirit Vine inside its 2.5s window!
+            // 2. Hijack active Spirit Vine inside its window (skip welcome vine during opening 10s!)
             let bestVine: ActiveVine | null = null;
             let bestVineDist = 13;
             for (let vi = 0; vi < this.activeVines.length; vi++) {
               const v = this.activeVines[vi];
+              if (v.isWelcomeVine && v.life < 10.0) continue;
               if (v.id === b.lastHijackedVineId || v.life >= v.maxLife - 0.35 || v.ty <= v.y + 2) continue;
               if (Math.abs(v.y - b.pos.y) > 2.5) continue;
               const d = Math.hypot(v.x - b.pos.x, v.z - b.pos.z);
@@ -2868,9 +3011,31 @@ export class GameEngine {
         }
       }
 
-      // Move toward target
-      const dx = b.targetX - b.pos.x;
-      const dz = b.targetZ - b.pos.z;
+      // Compute waypoint (on upper tiers, avoid walking straight across ring holes)
+      let steerX = b.targetX;
+      let steerZ = b.targetZ;
+      if (b.tier !== 'floor') {
+        const curR = Math.hypot(b.pos.x, b.pos.z);
+        const tgtR = Math.hypot(b.targetX, b.targetZ);
+        const angDiff = Math.abs(Math.atan2(b.targetZ, b.targetX) - Math.atan2(b.pos.z, b.pos.x));
+        const wrappedAng = angDiff > Math.PI ? Math.PI * 2 - angDiff : angDiff;
+        if (curR > 7.5 && tgtR > 7.5 && wrappedAng > 0.75) {
+          // Route smoothly around the outer ring perimeter toward target angle
+          const curA = Math.atan2(b.pos.z, b.pos.x);
+          const tgtA = Math.atan2(b.targetZ, b.targetX);
+          let da = tgtA - curA;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          const stepA = curA + Math.sign(da) * Math.min(0.45, Math.abs(da));
+          const ringR = b.tier === 'canopy' ? 21.0 : 18.8;
+          steerX = Math.cos(stepA) * ringR;
+          steerZ = Math.sin(stepA) * ringR;
+        }
+      }
+
+      // Move toward steering point
+      const dx = steerX - b.pos.x;
+      const dz = steerZ - b.pos.z;
       const dist = Math.hypot(dx, dz);
       const speed = b.stunTimer > 0 ? 0 : isPlaying ? BOT_SPEED : 3.2;
 
@@ -2886,11 +3051,58 @@ export class GameEngine {
 
       b.pos.x += b.vel.x * dt;
       b.pos.z += b.vel.z * dt;
+
+      // Gentle pairwise horizontal separation so bots and player never stack inside each other
+      const minSep = 0.85;
+      for (let j = 0; j < this.bots.length; j++) {
+        if (j === i) continue;
+        const other = this.bots[j];
+        if (Math.abs(other.pos.y - b.pos.y) > 1.8) continue;
+        const sdx = b.pos.x - other.pos.x;
+        const sdz = b.pos.z - other.pos.z;
+        const sd = Math.hypot(sdx, sdz);
+        if (sd > 1e-4 && sd < minSep) {
+          const push = (minSep - sd) * 0.5;
+          b.pos.x += (sdx / sd) * push;
+          b.pos.z += (sdz / sd) * push;
+        }
+      }
+      if (isPlaying && Math.abs(this.playerPos.y - b.pos.y) <= 1.8) {
+        const pdx = b.pos.x - this.playerPos.x;
+        const pdz = b.pos.z - this.playerPos.z;
+        const pd = Math.hypot(pdx, pdz);
+        if (pd > 1e-4 && pd < minSep) {
+          const push = minSep - pd;
+          b.pos.x += (pdx / pd) * push;
+          b.pos.z += (pdz / pd) * push;
+        }
+      }
+
+      // Tight edge-safe forward lookahead on upper tiers so bots never stand with boots overhanging mid-air
+      if (b.tier !== 'floor' && b.isGrounded && !b.snakeKnock) {
+        const hsLook = Math.hypot(b.vel.x, b.vel.z);
+        const lx = hsLook > 0.2 ? b.pos.x + (b.vel.x / hsLook) * 0.55 : b.pos.x;
+        const lz = hsLook > 0.2 ? b.pos.z + (b.vel.z / hsLook) * 0.55 : b.pos.z;
+        querySupportSurface(this.arena, lx, lz, b.pos.y, true, _hit);
+        const aheadDrop = _hit.height < b.pos.y - 2.0;
+        querySupportSurface(this.arena, b.pos.x, b.pos.z, b.pos.y, true, _hit);
+        if (aheadDrop || _hit.height < b.pos.y - 2.0) {
+          b.pos.x -= b.vel.x * dt;
+          b.pos.z -= b.vel.z * dt;
+          b.vel.x *= -0.4;
+          b.vel.z *= -0.4;
+          b.thinkTimer = 0.05;
+        }
+      }
+
       resolveHorizontalCollisions(this.arena, b.pos);
 
+      if (!Number.isFinite(b.vel.x)) b.vel.x = 0;
+      if (!Number.isFinite(b.vel.y)) b.vel.y = 0;
+      if (!Number.isFinite(b.vel.z)) b.vel.z = 0;
       b.vel.y = Math.max(TERMINAL_VELOCITY, b.vel.y - GRAVITY * dt);
       b.pos.y += b.vel.y * dt;
-      querySupportSurface(this.arena, b.pos.x, b.pos.z, b.pos.y + 0.6, true, _hit);
+      querySupportSurface(this.arena, b.pos.x, b.pos.z, b.pos.y, true, _hit);
       if (b.pos.y <= _hit.height) {
         b.pos.y = _hit.height;
         b.vel.y = 0;
@@ -2900,10 +3112,11 @@ export class GameEngine {
       }
       b.tier = getTierFromY(b.pos.y);
 
-      // Check Spirit Vine hijack for bots!
+      // Check Spirit Vine hijack for bots (skip welcome vine during opening 10s!)
       if (isPlaying && !b.ladderRide && b.stunTimer <= 0) {
         for (let vi = 0; vi < this.activeVines.length; vi++) {
           const v = this.activeVines[vi];
+          if (v.isWelcomeVine && v.life < 10.0) continue;
           if (v.id === b.lastHijackedVineId || v.life >= v.maxLife - 0.25 || v.ty <= v.y + 2) continue;
           if (Math.abs(b.pos.y - v.y) < 2.2 && Math.hypot(b.pos.x - v.x, b.pos.z - v.z) < 1.55) {
             b.lastHijackedVineId = v.id;
@@ -2925,7 +3138,7 @@ export class GameEngine {
         }
       }
 
-      // Animate bot explorer rig
+      // Animate stylized bot explorer rig (limbs, torso lean, scarf, leaf feather, swaying hip lantern)
       const hs = Math.hypot(b.vel.x, b.vel.z);
       if (hs > 0.35) {
         const targetYaw = Math.atan2(-b.vel.x, -b.vel.z);
@@ -2933,19 +3146,38 @@ export class GameEngine {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         b.yaw += diff * (1 - Math.exp(-10 * dt));
-        b.walkCycle += dt * 9.0;
-        const swing = Math.sin(b.walkCycle) * 0.62;
+        const speedNorm = Math.min(1.25, hs / BOT_SPEED);
+        b.walkCycle += dt * (8.5 * speedNorm + 1.5);
+        const swing = Math.sin(b.walkCycle) * 0.68 * Math.min(1, speedNorm);
         b.rig.leftLeg.rotation.x = swing;
         b.rig.rightLeg.rotation.x = -swing;
-        b.rig.leftArm.rotation.x = -swing * 0.78;
-        b.rig.rightArm.rotation.x = swing * 0.78;
-        b.rig.bodyPivot.position.y = Math.abs(Math.sin(b.walkCycle)) * 0.08;
+        b.rig.leftArm.rotation.x = -swing * 0.85;
+        b.rig.rightArm.rotation.x = swing * 0.85;
+        b.rig.leftArm.rotation.z = -0.14 - Math.abs(swing) * 0.14;
+        b.rig.rightArm.rotation.z = 0.14 + Math.abs(swing) * 0.14;
+        b.rig.bodyPivot.position.y = Math.abs(Math.sin(b.walkCycle)) * 0.085 * Math.min(1, speedNorm);
+        b.rig.torsoGroup.rotation.x = THREE.MathUtils.damp(b.rig.torsoGroup.rotation.x, -0.1 * speedNorm, 10, dt);
+        b.rig.torsoGroup.rotation.y = Math.sin(b.walkCycle) * 0.07;
+        b.rig.scarfTail.rotation.x = 0.16 + Math.sin(b.walkCycle * 1.6) * 0.1;
+        b.rig.scarfTail.rotation.z = 0.1 + Math.sin(b.walkCycle) * 0.12;
+        b.rig.lanternPivot.rotation.x = -0.24 * speedNorm + Math.sin(b.walkCycle + 0.5) * 0.22;
+        b.rig.lanternPivot.rotation.z = -0.06 + Math.cos(b.walkCycle) * 0.14;
+        b.rig.hatLeaf.rotation.z = -0.58 + Math.sin(b.walkCycle) * 0.08;
       } else {
+        const breath = Math.sin(this.elapsed * 2.3 + i * 1.3);
         b.rig.leftLeg.rotation.x = THREE.MathUtils.damp(b.rig.leftLeg.rotation.x, 0, 10, dt);
         b.rig.rightLeg.rotation.x = THREE.MathUtils.damp(b.rig.rightLeg.rotation.x, 0, 10, dt);
         b.rig.leftArm.rotation.x = THREE.MathUtils.damp(b.rig.leftArm.rotation.x, 0, 10, dt);
         b.rig.rightArm.rotation.x = THREE.MathUtils.damp(b.rig.rightArm.rotation.x, 0, 10, dt);
-        b.rig.bodyPivot.position.y = Math.sin(this.elapsed * 2.2 + i) * 0.02;
+        b.rig.leftArm.rotation.z = THREE.MathUtils.damp(b.rig.leftArm.rotation.z, -0.14 - breath * 0.025, 8, dt);
+        b.rig.rightArm.rotation.z = THREE.MathUtils.damp(b.rig.rightArm.rotation.z, 0.14 + breath * 0.025, 8, dt);
+        b.rig.bodyPivot.position.y = breath * 0.022;
+        b.rig.torsoGroup.rotation.x = THREE.MathUtils.damp(b.rig.torsoGroup.rotation.x, 0, 10, dt);
+        b.rig.torsoGroup.rotation.y = THREE.MathUtils.damp(b.rig.torsoGroup.rotation.y, 0, 8, dt);
+        b.rig.scarfTail.rotation.x = 0.14 + Math.sin(this.elapsed * 2.8 + i) * 0.05;
+        b.rig.lanternPivot.rotation.x = Math.sin(this.elapsed * 2.1 + i) * 0.06;
+        b.rig.lanternPivot.rotation.z = -0.04 + Math.cos(this.elapsed * 1.6 + i) * 0.05;
+        b.rig.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 3.1 + i) * 0.04;
       }
       b.rig.root.position.set(b.pos.x, b.pos.y, b.pos.z);
       b.rig.root.rotation.y = b.yaw;
@@ -2956,29 +3188,48 @@ export class GameEngine {
     this.playerShieldMesh.visible = this.hasMongooseCharm;
     this.playerShieldMesh.rotation.y += dt * 1.1;
 
+    // Subtle living shimmer on player's hip lantern glow without blowing out skin/clothing
+    if (this.explorer.lanternLight) {
+      const nightBoost = this.currentPhase === 'moonlit' ? 1.25 : this.currentPhase === 'twilight' ? 1.1 : 1.0;
+      this.explorer.lanternLight.intensity =
+        (0.72 + Math.sin(this.elapsed * 3.8) * 0.08 + Math.sin(this.elapsed * 8.4) * 0.03) * nightBoost;
+    }
+
     if (this.matchState === 'podium') {
       // Celebratory idle bounce for player if on podium
+      this.contactShadowMesh.visible = false;
       this.explorer.bodyPivot.position.y = Math.abs(Math.sin(this.elapsed * 4.5)) * 0.14;
       this.explorer.leftArm.rotation.x = -2.4 + Math.sin(this.elapsed * 6) * 0.25;
       this.explorer.rightArm.rotation.x = -2.4 - Math.sin(this.elapsed * 6) * 0.25;
+      this.explorer.lanternPivot.rotation.x = Math.sin(this.elapsed * 5.2) * 0.22;
+      this.explorer.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 6) * 0.1;
       return;
     }
 
     if (this.matchState === 'menu') {
-      this.explorer.bodyPivot.position.y = Math.sin(this.elapsed * 2.0) * 0.03;
+      this.contactShadowMesh.visible = false;
+      const b = Math.sin(this.elapsed * 2.1);
+      this.explorer.bodyPivot.position.y = b * 0.028;
+      this.explorer.torsoGroup.position.y = 0.72 + b * 0.012;
+      this.explorer.head.rotation.y = Math.sin(this.elapsed * 0.85) * 0.16;
       this.explorer.leftArm.rotation.x = 0;
       this.explorer.rightArm.rotation.x = 0;
+      this.explorer.leftArm.rotation.z = -0.15 - b * 0.03;
+      this.explorer.rightArm.rotation.z = 0.15 + b * 0.03;
+      this.explorer.scarfTail.rotation.x = 0.14 + Math.sin(this.elapsed * 2.9) * 0.05;
+      this.explorer.lanternPivot.rotation.x = Math.sin(this.elapsed * 1.9) * 0.07;
+      this.explorer.lanternPivot.rotation.z = -0.05 + Math.cos(this.elapsed * 1.5) * 0.05;
+      this.explorer.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 2.7) * 0.04;
       return;
     }
+
+    this.contactShadowMesh.visible = true;
 
     if (this.ladderRide) {
       const ride = this.ladderRide;
       ride.elapsed += dt;
-      const t = Math.min(1, ride.elapsed / ride.duration);
-      const ease = 1 - Math.pow(1 - t, 3);
-      this.playerPos.x = THREE.MathUtils.lerp(ride.sx, ride.tx, ease);
-      this.playerPos.y = THREE.MathUtils.lerp(ride.sy, ride.ty, ease);
-      this.playerPos.z = THREE.MathUtils.lerp(ride.sz, ride.tz, ease);
+      const t = Math.min(1, ride.elapsed / Math.max(0.05, ride.duration));
+      this.sampleVineRide(ride, t, this.playerPos);
       this.explorer.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
       this.explorer.root.rotation.y += dt * 7.5;
       this.explorer.leftArm.rotation.x = -2.2;
@@ -3004,9 +3255,17 @@ export class GameEngine {
       }
 
       if (t >= 1) {
+        resolveHorizontalCollisions(this.arena, this.playerPos);
+        querySupportSurface(this.arena, this.playerPos.x, this.playerPos.z, ride.ty + 0.5, true, _hit);
+        this.playerPos.y = Number.isFinite(_hit.height) ? _hit.height : ride.ty;
+        this.currentSurfaceId = _hit.surfaceId;
+        this.currentTier = getTierFromY(this.playerPos.y);
         this.ladderRide = null;
         this.isGrounded = true;
+        this.playerVel.x = 0;
         this.playerVel.y = 0;
+        this.playerVel.z = 0;
+        this.explorer.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
         this.goldenFlash = 0.85; // soft golden flash upon landing on the higher tier!
         this.spawnBurst(this.playerPos.x, this.playerPos.y, this.playerPos.z, 26, 4.6, 0xffe0a3);
         this.sound.playTierChime(this.currentTier === 'crown');
@@ -3018,7 +3277,7 @@ export class GameEngine {
     if (this.snakeKnock) {
       const knock = this.snakeKnock;
       knock.elapsed += dt;
-      const t = Math.min(1, knock.elapsed / knock.duration);
+      const t = Math.min(1, knock.elapsed / Math.max(0.05, knock.duration));
       this.playerPos.x = THREE.MathUtils.lerp(knock.sx, knock.tx, t);
       this.playerPos.z = THREE.MathUtils.lerp(knock.sz, knock.tz, t);
       const linearY = THREE.MathUtils.lerp(knock.sy, knock.ty, t);
@@ -3029,8 +3288,15 @@ export class GameEngine {
       this.stunHalo.rotation.y += dt * 6;
       this.currentTier = getTierFromY(this.playerPos.y);
       if (t >= 1) {
+        resolveHorizontalCollisions(this.arena, this.playerPos);
+        querySupportSurface(this.arena, this.playerPos.x, this.playerPos.z, knock.ty + 0.5, true, _hit);
+        this.playerPos.y = Number.isFinite(_hit.height) ? _hit.height : knock.ty;
+        this.currentTier = getTierFromY(this.playerPos.y);
         this.snakeKnock = null;
         this.isGrounded = true;
+        this.playerVel.x = 0;
+        this.playerVel.y = 0;
+        this.playerVel.z = 0;
         this.landingSquash = 0.3;
         this.sound.playLand(18);
         if (!knock.orbsSpawned) {
@@ -3110,6 +3376,8 @@ export class GameEngine {
       this.isGrounded = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
+      this.landingSquash = -0.18; // springy upward stretch launch anticipation!
+      this.landingSquashVel = -1.4;
       this.sound.playJump();
       // Subtle leaf-burst particle puff when jumping off branches or mossy floor!
       this.spawnBurst(
@@ -3122,6 +3390,9 @@ export class GameEngine {
       );
     }
 
+    if (!Number.isFinite(this.playerVel.x)) this.playerVel.x = 0;
+    if (!Number.isFinite(this.playerVel.y)) this.playerVel.y = 0;
+    if (!Number.isFinite(this.playerVel.z)) this.playerVel.z = 0;
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
     resolveHorizontalCollisions(this.arena, this.playerPos);
@@ -3130,6 +3401,7 @@ export class GameEngine {
     const wasGrounded = this.isGrounded;
     this.playerVel.y = Math.max(TERMINAL_VELOCITY, this.playerVel.y - GRAVITY * dt);
     this.playerPos.y += this.playerVel.y * dt;
+    if (!Number.isFinite(this.playerPos.y)) this.playerPos.y = getFloorHeight(this.playerPos.x, this.playerPos.z);
 
     querySupportSurface(this.arena, this.playerPos.x, this.playerPos.z, Math.max(prevY, this.playerPos.y), wasGrounded || this.playerVel.y <= 0.5, _hit);
 
@@ -3140,7 +3412,8 @@ export class GameEngine {
       this.currentSurfaceId = _hit.surfaceId;
       this.isGrounded = true;
       if (!wasGrounded && impact > 4.5) {
-        this.landingSquash = Math.min(0.28, impact / 45);
+        this.landingSquash = Math.min(0.28, impact / 40);
+        this.landingSquashVel = Math.min(2.6, impact * 0.14);
         // Gentle camera landing bounce spring impulse
         this.camLandingVel -= Math.min(3.4, impact * 0.18);
         this.sound.playLand(impact);
@@ -3184,22 +3457,47 @@ export class GameEngine {
     this.explorer.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.explorer.root.rotation.y = this.playerYaw;
 
-    this.landingSquash = THREE.MathUtils.damp(this.landingSquash, 0, 12, dt);
-    const stretchY = this.isGrounded ? 1 - this.landingSquash : THREE.MathUtils.clamp(1 + this.playerVel.y * 0.012, 0.9, 1.15);
-    const squashXZ = 1 / Math.sqrt(stretchY);
+    // Springy damped squash-and-stretch oscillator for lively jump/landing anticipation
+    this.landingSquashVel += (-this.landingSquash * 165 - this.landingSquashVel * 14) * dt;
+    this.landingSquash = THREE.MathUtils.clamp(this.landingSquash + this.landingSquashVel * dt, -0.22, 0.34);
+    const airStretch = this.isGrounded ? 1.0 : THREE.MathUtils.clamp(1 + this.playerVel.y * 0.013, 0.88, 1.18);
+    const stretchY = airStretch * (1 - this.landingSquash);
+    const squashXZ = 1 / Math.sqrt(Math.max(0.6, stretchY));
     this.explorer.bodyPivot.scale.set(squashXZ, stretchY, squashXZ);
 
+    let targetLanternX = 0;
+    let targetLanternZ = -0.04;
+
     if (this.isGrounded && horizSpeed > 0.35) {
-      this.walkCycle += dt * (this.isSprinting ? 13.5 : 9.4);
-      const amp = Math.min(1, horizSpeed / MOVE_SPEED);
-      const swing = Math.sin(this.walkCycle) * 0.65 * amp;
+      const speedNorm = Math.min(1.4, horizSpeed / MOVE_SPEED);
+      this.walkCycle += dt * (this.isSprinting ? 13.8 : 9.6);
+      const amp = Math.min(1.15, horizSpeed / MOVE_SPEED);
+      const swing = Math.sin(this.walkCycle) * 0.7 * Math.min(1, amp);
+      const absSwing = Math.abs(Math.sin(this.walkCycle));
+
       this.explorer.leftLeg.rotation.x = swing;
       this.explorer.rightLeg.rotation.x = -swing;
-      this.explorer.leftArm.rotation.x = -swing * 0.82;
-      this.explorer.rightArm.rotation.x = swing * 0.82;
-      this.explorer.bodyPivot.position.y = Math.abs(Math.sin(this.walkCycle)) * 0.1 * amp;
-      this.explorer.bodyPivot.rotation.x = (this.isSprinting ? 0.16 : 0.06) * amp;
-      this.explorer.scarfTail.rotation.x = 0.45 + 0.55 * amp + Math.sin(this.elapsed * 14) * 0.16;
+      this.explorer.leftArm.rotation.x = -swing * 0.88;
+      this.explorer.rightArm.rotation.x = swing * 0.88;
+      this.explorer.leftArm.rotation.z = -0.14 - absSwing * 0.16;
+      this.explorer.rightArm.rotation.z = 0.14 + absSwing * 0.16;
+
+      this.explorer.bodyPivot.position.y = absSwing * 0.11 * Math.min(1, amp);
+      this.explorer.torsoGroup.position.y = 0.72 + Math.sin(this.walkCycle * 2) * 0.014;
+      // Pronounced sprint forward lean + gentle torso counter-twist
+      const leanTarget = (this.isSprinting ? -0.24 : -0.08) * Math.min(1, amp);
+      this.explorer.torsoGroup.rotation.x = THREE.MathUtils.damp(this.explorer.torsoGroup.rotation.x, leanTarget, 10, dt);
+      this.explorer.torsoGroup.rotation.y = Math.sin(this.walkCycle) * 0.085 * Math.min(1, amp);
+      this.explorer.head.rotation.x = THREE.MathUtils.damp(this.explorer.head.rotation.x, -leanTarget * 0.65, 10, dt);
+      this.explorer.head.rotation.y = Math.sin(this.walkCycle) * -0.04;
+
+      // Knitted scarf tail hugs cleanly outside the tunic and flutters sideways/forward on run
+      this.explorer.scarfTail.rotation.x = 0.18 + 0.08 * speedNorm + Math.sin(this.elapsed * 15) * 0.1;
+      this.explorer.scarfTail.rotation.z = 0.1 + Math.sin(this.walkCycle) * 0.14;
+      this.explorer.hatLeaf.rotation.z = -0.58 + Math.sin(this.walkCycle) * 0.1;
+
+      targetLanternX = -0.24 * speedNorm + Math.sin(this.walkCycle + 0.65) * 0.26;
+      targetLanternZ = -0.06 + Math.cos(this.walkCycle) * 0.16;
 
       this.footstepTimer -= dt;
       if (this.footstepTimer <= 0) {
@@ -3221,22 +3519,45 @@ export class GameEngine {
         }
       }
     } else if (!this.isGrounded) {
-      this.explorer.leftLeg.rotation.x = THREE.MathUtils.damp(this.explorer.leftLeg.rotation.x, 0.36, 10, dt);
-      this.explorer.rightLeg.rotation.x = THREE.MathUtils.damp(this.explorer.rightLeg.rotation.x, -0.28, 10, dt);
-      this.explorer.leftArm.rotation.x = THREE.MathUtils.damp(this.explorer.leftArm.rotation.x, -0.55, 10, dt);
-      this.explorer.rightArm.rotation.x = THREE.MathUtils.damp(this.explorer.rightArm.rotation.x, -0.55, 10, dt);
+      this.explorer.leftLeg.rotation.x = THREE.MathUtils.damp(this.explorer.leftLeg.rotation.x, 0.42, 10, dt);
+      this.explorer.rightLeg.rotation.x = THREE.MathUtils.damp(this.explorer.rightLeg.rotation.x, -0.34, 10, dt);
+      this.explorer.leftArm.rotation.x = THREE.MathUtils.damp(this.explorer.leftArm.rotation.x, -0.68, 10, dt);
+      this.explorer.rightArm.rotation.x = THREE.MathUtils.damp(this.explorer.rightArm.rotation.x, -0.68, 10, dt);
+      this.explorer.leftArm.rotation.z = THREE.MathUtils.damp(this.explorer.leftArm.rotation.z, -0.38, 10, dt);
+      this.explorer.rightArm.rotation.z = THREE.MathUtils.damp(this.explorer.rightArm.rotation.z, 0.38, 10, dt);
       this.explorer.bodyPivot.position.y = THREE.MathUtils.damp(this.explorer.bodyPivot.position.y, 0, 10, dt);
-      this.explorer.bodyPivot.rotation.x = THREE.MathUtils.damp(this.explorer.bodyPivot.rotation.x, 0.05, 8, dt);
-      this.explorer.scarfTail.rotation.x = 0.85 + Math.sin(this.elapsed * 18) * 0.2;
+      this.explorer.torsoGroup.rotation.x = THREE.MathUtils.damp(this.explorer.torsoGroup.rotation.x, -0.1, 8, dt);
+      this.explorer.torsoGroup.rotation.y = THREE.MathUtils.damp(this.explorer.torsoGroup.rotation.y, 0, 8, dt);
+      this.explorer.head.rotation.x = THREE.MathUtils.damp(this.explorer.head.rotation.x, 0.08, 8, dt);
+      this.explorer.scarfTail.rotation.x = 0.28 + Math.sin(this.elapsed * 18) * 0.14;
+      this.explorer.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 14) * 0.12;
+      targetLanternX = THREE.MathUtils.clamp(this.playerVel.y * 0.032 - 0.16, -0.55, 0.42);
+      targetLanternZ = -0.14 + Math.sin(this.elapsed * 10) * 0.08;
     } else {
+      const breath = Math.sin(this.elapsed * 2.25);
       this.explorer.leftLeg.rotation.x = THREE.MathUtils.damp(this.explorer.leftLeg.rotation.x, 0, 10, dt);
       this.explorer.rightLeg.rotation.x = THREE.MathUtils.damp(this.explorer.rightLeg.rotation.x, 0, 10, dt);
       this.explorer.leftArm.rotation.x = THREE.MathUtils.damp(this.explorer.leftArm.rotation.x, 0, 10, dt);
       this.explorer.rightArm.rotation.x = THREE.MathUtils.damp(this.explorer.rightArm.rotation.x, 0, 10, dt);
-      this.explorer.bodyPivot.position.y = Math.sin(this.elapsed * 2.2) * 0.025;
-      this.explorer.bodyPivot.rotation.x = THREE.MathUtils.damp(this.explorer.bodyPivot.rotation.x, 0, 10, dt);
-      this.explorer.scarfTail.rotation.x = 0.32 + Math.sin(this.elapsed * 3.1) * 0.08;
+      this.explorer.leftArm.rotation.z = THREE.MathUtils.damp(this.explorer.leftArm.rotation.z, -0.14 - breath * 0.03, 8, dt);
+      this.explorer.rightArm.rotation.z = THREE.MathUtils.damp(this.explorer.rightArm.rotation.z, 0.14 + breath * 0.03, 8, dt);
+      this.explorer.bodyPivot.position.y = breath * 0.025;
+      this.explorer.torsoGroup.position.y = 0.72 + breath * 0.012;
+      this.explorer.torsoGroup.rotation.x = THREE.MathUtils.damp(this.explorer.torsoGroup.rotation.x, 0, 10, dt);
+      this.explorer.torsoGroup.rotation.y = THREE.MathUtils.damp(this.explorer.torsoGroup.rotation.y, 0, 8, dt);
+      this.explorer.head.rotation.x = THREE.MathUtils.damp(this.explorer.head.rotation.x, breath * 0.03, 8, dt);
+      this.explorer.head.rotation.y = THREE.MathUtils.damp(this.explorer.head.rotation.y, Math.sin(this.elapsed * 0.9) * 0.09, 6, dt);
+      this.explorer.scarfTail.rotation.x = 0.14 + Math.sin(this.elapsed * 3.1) * 0.05;
+      this.explorer.scarfTail.rotation.z = 0.08;
+      this.explorer.hatLeaf.rotation.z = -0.58 + Math.sin(this.elapsed * 2.8) * 0.04;
+      targetLanternX = Math.sin(this.elapsed * 1.9) * 0.06;
+      targetLanternZ = -0.05 + Math.cos(this.elapsed * 1.5) * 0.05;
     }
+
+    // Smooth damped sway for the hanging glowing cyan hip lantern
+    this.lanternAngleX = THREE.MathUtils.damp(this.lanternAngleX, targetLanternX, 11, dt);
+    this.lanternAngleZ = THREE.MathUtils.damp(this.lanternAngleZ, targetLanternZ, 11, dt);
+    this.explorer.lanternPivot.rotation.set(this.lanternAngleX, 0, this.lanternAngleZ);
 
     const shadowY = queryShadowSurfaceY(this.arena, this.playerPos.x, this.playerPos.z, this.playerPos.y);
     const heightAbove = Math.max(0, this.playerPos.y - shadowY);
@@ -3595,7 +3916,7 @@ export class GameEngine {
           isLeader: this.leaderId === b.profile.id,
           screenX: (_projVec.x * 0.5 + 0.5) * w,
           screenY: (-_projVec.y * 0.5 + 0.5) * h,
-          opacity: Math.max(0.35, 1 - Math.max(0, d - 28) / 34),
+          opacity: Math.max(0.55, 1 - Math.max(0, d - 34) / 34),
         });
       }
     }
