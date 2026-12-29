@@ -1,0 +1,6 @@
+{
+  "name": "Canopy Climb: Forest Snakes & Ladders",
+  "description": "A three-tier vertical 3D forest exploration game rendered procedurally in Three.js with a mossy floor, hanging canopy bridges, and a sunlit golden crown.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
