@@ -7,6 +7,7 @@ export interface GiftMeshRig {
   body: THREE.Group;
   orbitRing: THREE.Mesh;
   groundRing: THREE.Mesh;
+  shimmerBeam: THREE.Mesh;
   dispose: () => void;
 }
 
@@ -46,7 +47,7 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
         clearcoat: 0.65,
       }),
     );
-    attachFresnelRim(nutMat, 0xffbe76, 0.85, 2.2);
+    attachFresnelRim(nutMat, 0xffbe76, 0.7, 2.2);
     const capMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x5c3820,
@@ -100,40 +101,40 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
       new THREE.MeshPhysicalMaterial({
         color: 0x00f5d4,
         emissive: 0x00a896,
-        emissiveIntensity: 0.92,
+        emissiveIntensity: 0.82,
         roughness: 0.14,
         metalness: 0.28,
         clearcoat: 0.9,
         flatShading: true,
       }),
     );
-    attachFresnelRim(crystalMat, 0x9efcf0, 1.05, 2.1);
-    const coreMat = track(new THREE.MeshBasicMaterial({ color: 0xc2fbff }));
+    attachFresnelRim(crystalMat, 0x9efcf0, 0.72, 2.1);
+    const coreMat = track(new THREE.MeshBasicMaterial({ color: 0xa8f5ed }));
     const brassMat = track(
       new THREE.MeshStandardMaterial({ color: 0xebd18c, roughness: 0.25, metalness: 0.9 }),
     );
 
-    const shard = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.56, 0)), crystalMat);
-    shard.position.y = 1.15;
-    shard.scale.set(0.84, 1.38, 0.84);
+    const shard = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.54, 0)), crystalMat);
+    shard.position.y = 0.96;
+    shard.scale.set(0.84, 1.32, 0.84);
     shard.castShadow = true;
     body.add(shard);
 
-    const innerCore = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.24, 0)), coreMat);
-    innerCore.position.y = 1.15;
+    const innerCore = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.2, 0)), coreMat);
+    innerCore.position.y = 0.96;
     body.add(innerCore);
 
     // Tilted ornate brass ring framing the crystal
-    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.76, 0.035, 8, 28)), brassMat);
-    ring.position.y = 1.15;
+    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.72, 0.035, 8, 28)), brassMat);
+    ring.position.y = 0.96;
     ring.rotation.set(0.65, 0.2, 0.35);
     body.add(ring);
 
     // Small satellite crystals
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const mini = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.14, 0)), crystalMat);
-      mini.position.set(Math.cos(a) * 0.78, 1.15 + Math.sin(a * 2) * 0.18, Math.sin(a) * 0.78);
+      const mini = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.13, 0)), crystalMat);
+      mini.position.set(Math.cos(a) * 0.74, 0.96 + Math.sin(a * 2) * 0.16, Math.sin(a) * 0.74);
       body.add(mini);
     }
   } else if (kind === 'lantern') {
@@ -198,12 +199,12 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
         flatShading: true,
       }),
     );
-    attachFresnelRim(obsidianMat, 0xb5179e, 1.15, 2.1);
+    attachFresnelRim(obsidianMat, 0xb5179e, 0.78, 2.1);
     const purpleGlowMat = track(
       new THREE.MeshStandardMaterial({
         color: 0xdc44c7,
         emissive: 0xb5179e,
-        emissiveIntensity: 1.58,
+        emissiveIntensity: 0.95,
         roughness: 0.22,
       }),
     );
@@ -269,15 +270,15 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
   orbitRing.position.y = 0.92;
   root.add(orbitRing);
 
-  // Slender vertical shimmer beacon fading smoothly upward so gifts pop gently through trees
-  const beamHeight = 6.2;
-  const beamGeo = track(new THREE.CylinderGeometry(0.05, 0.24, beamHeight, 10, 1, true));
+  // Subtle slender vertical shimmer accent so gifts read clearly without blinding bloom cones
+  const beamHeight = 4.2;
+  const beamGeo = track(new THREE.CylinderGeometry(0.03, 0.14, beamHeight, 10, 1, true));
   const bPos = beamGeo.attributes.position as THREE.BufferAttribute;
   const bColors = new Float32Array(bPos.count * 3);
   const beamCol = new THREE.Color(kind === 'totem' ? 0xffb703 : accentColor);
   for (let i = 0; i < bPos.count; i++) {
     const yNorm = THREE.MathUtils.clamp((bPos.getY(i) + beamHeight * 0.5) / beamHeight, 0, 1);
-    const fade = Math.pow(1 - yNorm, 1.85);
+    const fade = Math.pow(1 - yNorm, 2.1);
     bColors[i * 3] = beamCol.r * fade;
     bColors[i * 3 + 1] = beamCol.g * fade;
     bColors[i * 3 + 2] = beamCol.b * fade;
@@ -287,14 +288,14 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.14,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
   const shimmerBeam = new THREE.Mesh(beamGeo, beamMat);
-  shimmerBeam.position.y = beamHeight * 0.5 + 0.12;
+  shimmerBeam.position.y = beamHeight * 0.5 + 0.18;
   root.add(shimmerBeam);
 
   const groundRingMat = track(
@@ -316,6 +317,7 @@ export function createGiftMesh(kind: GiftKind): GiftMeshRig {
     body,
     orbitRing,
     groundRing,
+    shimmerBeam,
     dispose: () => disposables.forEach((d) => d.dispose()),
   };
 }

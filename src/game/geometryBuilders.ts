@@ -1020,16 +1020,16 @@ export function createGoldenCrownTree(mats: MaterialLibrary): {
     group.add(rootMesh);
   }
 
-  // Sprawling Tier 2 mid-height framing branches wrapping outward toward the Canopy ring
+  // Sprawling Tier 2 mid-height cradle branches seating solidly into the Canopy ring underside
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const midBranch = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * 1.5, 11.4, Math.sin(a) * 1.5),
-      new THREE.Vector3(Math.cos(a) * 4.8, 10.6, Math.sin(a) * 4.8),
-      new THREE.Vector3(Math.cos(a + 0.16) * 8.4, 12.2, Math.sin(a + 0.16) * 8.4),
+      new THREE.Vector3(Math.cos(a) * 1.4, 10.6, Math.sin(a) * 1.4),
+      new THREE.Vector3(Math.cos(a) * 3.8, 10.75, Math.sin(a) * 3.8),
+      new THREE.Vector3(Math.cos(a + 0.08) * 6.2, 11.35, Math.sin(a + 0.08) * 6.2),
     ]);
     const mb = new THREE.Mesh(
-      track(createTaperedTubeGeometry(midBranch, 10, 0.56, 0.16, 7)),
+      track(createTaperedTubeGeometry(midBranch, 10, 0.54, 0.24, 7)),
       mats.goldBark,
     );
     mb.castShadow = true;
@@ -1173,22 +1173,7 @@ export function createSupportTree(
     group.add(rMesh);
   }
 
-  // Two sweeping Tier 2 cradle limbs arching sideways & inward for dramatic silhouette framing
-  [-1, 1].forEach((side) => {
-    const sAng = inwardAngle + side * 0.68;
-    const tier2Y = 12 - baseY;
-    const limb = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(inX * 0.35, tier2Y - 1.2, inZ * 0.35),
-      new THREE.Vector3(Math.cos(sAng) * 4.2, tier2Y + 0.6, Math.sin(sAng) * 4.2),
-      new THREE.Vector3(Math.cos(sAng + side * 0.15) * 7.6, tier2Y + 2.4, Math.sin(sAng + side * 0.15) * 7.6),
-    ]);
-    const lMesh = new THREE.Mesh(
-      track(createTaperedTubeGeometry(limb, 9, 0.52, 0.14, 6)),
-      mats.bark,
-    );
-    lMesh.castShadow = true;
-    group.add(lMesh);
-  });
+  // (Mid-air blunt cradle limbs removed so no floating rods overhang Tier 2 Canopy platforms.)
 
   // High crown boughs + displaced DodecahedronGeometry foliage blobs in warm-to-cool greens
   const blobCool = track(createLeafBlobGeometry(x * 0.17 + z * 0.13, 0x0f2429, 0x388e5a));
@@ -1305,13 +1290,13 @@ export function createPlatformMesh(disk: DiskPlatform, mats: MaterialLibrary): {
     group.add(glowRing);
   }
 
-  // Thick supporting wooden strut reaching from Canopy platform outward into its support trunk
+  // Thick supporting wooden strut seated solidly between Canopy platform underside and leaning trunk core
   if (disk.supportAngle !== undefined && disk.style === 'canopy') {
     const ux = Math.cos(disk.supportAngle);
     const uz = Math.sin(disk.supportAngle);
     const strutCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(ux * (disk.radius * 0.4), -disk.thickness * 1.5, uz * (disk.radius * 0.4)),
-      new THREE.Vector3(ux * 6.8, -1.8, uz * 6.8),
+      new THREE.Vector3(ux * (disk.radius * 0.35), -disk.thickness * 1.15, uz * (disk.radius * 0.35)),
+      new THREE.Vector3(ux * 6.55, -1.55, uz * 6.55),
     ]);
     const strut = new THREE.Mesh(track(new THREE.TubeGeometry(strutCurve, 6, 0.52, 7, false)), mats.bark);
     strut.castShadow = true;
@@ -1508,12 +1493,12 @@ export function createArcRampMesh(ramp: ArcRamp, mats: MaterialLibrary): {
         }
       });
 
-      // Vertical timber strut underneath every 4th node grounding the ramp cleanly
+      // Vertical timber strut underneath every 4th node grounded cleanly to the forest floor
       if (i > 0 && i < ramp.segments) {
-        const floorY = ramp.fromTier === 'floor' ? getFloorHeight(p.x, p.z) : ramp.startY - 0.4;
+        const floorY = getFloorHeight(p.x, p.z) - 0.35;
         const strutH = Math.max(0.5, p.y - floorY);
         const strut = new THREE.Mesh(
-          track(new THREE.CylinderGeometry(0.14, 0.2, strutH, 6)),
+          track(new THREE.CylinderGeometry(0.14, 0.22, strutH, 6)),
           isGold ? mats.goldBark : mats.bark,
         );
         strut.position.set(p.x, floorY + strutH * 0.5, p.z);

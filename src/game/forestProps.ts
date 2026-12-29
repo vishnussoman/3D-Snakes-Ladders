@@ -408,18 +408,12 @@ export function buildHangingMossCurtains(
 export function buildBranchVineRopes(
   spans: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; sag: number; radius?: number }[],
   barkMat: THREE.Material,
-  glowMat: THREE.Material,
+  _glowMat: THREE.Material,
 ): { group: THREE.Group; dispose: () => void } {
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
-  const leafGeo = new THREE.OctahedronGeometry(0.16, 0);
-  geos.push(leafGeo);
 
-  const leafMatrices: THREE.Matrix4[] = [];
-  const dummy = new THREE.Object3D();
-  const p = new THREE.Vector3();
-
-  spans.forEach((s, idx) => {
+  spans.forEach((s) => {
     const mid = new THREE.Vector3(
       (s.ax + s.bx) * 0.5,
       (s.ay + s.by) * 0.5 - s.sag,
@@ -444,27 +438,7 @@ export function buildBranchVineRopes(
     geos.push(tubeGeo);
     const vineMesh = new THREE.Mesh(tubeGeo, barkMat);
     group.add(vineMesh);
-
-    // Subtle bioluminescent leaf/bud beads along each draping vine rope
-    const beads = 5;
-    for (let b = 1; b < beads; b++) {
-      const t = b / beads;
-      curve.getPointAt(t, p);
-      dummy.position.set(p.x, p.y - 0.14, p.z);
-      dummy.rotation.set(idx * 0.4, b * 1.1, 0.3);
-      dummy.scale.set(0.85, 1.35, 0.85);
-      dummy.updateMatrix();
-      leafMatrices.push(dummy.matrix.clone());
-    }
   });
-
-  if (leafMatrices.length > 0) {
-    const buds = new THREE.InstancedMesh(leafGeo, glowMat, leafMatrices.length);
-    leafMatrices.forEach((m, i) => buds.setMatrixAt(i, m));
-    buds.instanceMatrix.needsUpdate = true;
-    buds.computeBoundingSphere();
-    group.add(buds);
-  }
 
   return {
     group,

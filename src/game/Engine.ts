@@ -90,6 +90,8 @@ const _hit: GroundHit = { height: 0, surfaceId: 'floor' };
 const _desiredCamPos = new THREE.Vector3();
 const _camLookTarget = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const _camRayOrigin = new THREE.Vector3();
+const _camRayDir = new THREE.Vector3();
 
 const MOVE_SPEED = 7.4;
 const SPRINT_SPEED = 12.6;
@@ -471,6 +473,9 @@ export class GameEngine {
   private camLandingVel = 0;
   private camCurrentPos = new THREE.Vector3();
   private camCurrentLook = new THREE.Vector3();
+  private readonly cameraSolidMeshes: THREE.Object3D[] = [];
+  private readonly camRaycaster = new THREE.Raycaster();
+  private camHitSolid = false;
   private isDragging = false;
   private activePointerId: number | null = null;
   private activeTouchId: number | null = null;
@@ -747,6 +752,7 @@ export class GameEngine {
 
     const goldenTree = createGoldenCrownTree(this.materials);
     this.scene.add(goldenTree.group);
+    this.cameraSolidMeshes.push(goldenTree.group);
     this.goldenLanterns.push(...goldenTree.lanterns);
     this.extraDisposables.push(goldenTree.dispose);
 
@@ -759,24 +765,28 @@ export class GameEngine {
       const t = this.arena.trunks[i];
       const built = createSupportTree(t.x, t.z, t.radiusBottom, t.radiusTop, t.height, this.materials);
       this.scene.add(built.group);
+      this.cameraSolidMeshes.push(built.group);
       this.extraDisposables.push(built.dispose);
     }
 
     this.arena.disks.forEach((disk) => {
       const built = createPlatformMesh(disk, this.materials);
       this.scene.add(built.group);
+      this.cameraSolidMeshes.push(built.group);
       this.extraDisposables.push(built.dispose);
     });
 
     this.arena.bridges.forEach((bridge) => {
       const built = createSuspensionBridgeMesh(bridge, this.materials);
       this.scene.add(built.group);
+      this.cameraSolidMeshes.push(built.group);
       this.extraDisposables.push(built.dispose);
     });
 
     this.arena.ramps.forEach((ramp) => {
       const built = createArcRampMesh(ramp, this.materials);
       this.scene.add(built.group);
+      this.cameraSolidMeshes.push(built.group);
       this.extraDisposables.push(built.dispose);
     });
 
@@ -1408,35 +1418,34 @@ export class GameEngine {
       this.extraDisposables.push(curtains.dispose);
     }
 
-    // Curved catenary vine ropes draping between Tier 2 branches & support trees to frame the view
+    // Curved catenary vine ropes anchored cleanly inside support & central trunks high above Tier 2
     const vineSpans: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; sag: number; radius?: number }[] = [];
     for (let i = 0; i < 6; i++) {
       const a1 = (i * Math.PI) / 3;
       const a2 = ((i + 1) * Math.PI) / 3;
-      const rOuter = 26.2;
-      const rInner = 7.4;
+      const rOuter = 27.3; // embedded inside leaning support trunk core (r ≈ 27.3 at y ≈ 21)
 
-      // Perimeter framing festoon linking neighboring support trees high above Tier 2
+      // High perimeter festoon embedded directly between neighboring support trunks
       vineSpans.push({
         ax: Math.cos(a1) * rOuter,
-        ay: 15.8 + (i % 2) * 1.6,
+        ay: 21.0 + (i % 2) * 1.1,
         az: Math.sin(a1) * rOuter,
         bx: Math.cos(a2) * rOuter,
-        by: 16.4 + ((i + 1) % 2) * 1.4,
+        by: 21.4 + ((i + 1) % 2) * 1.0,
         bz: Math.sin(a2) * rOuter,
-        sag: 3.6 + (i % 2) * 0.9,
-        radius: 0.11,
+        sag: 1.9 + (i % 2) * 0.4,
+        radius: 0.1,
       });
 
-      // Radial canopy drape linking each support tree inward to the central Golden Tree
+      // High radial canopy drape anchored squarely inside support trunk and central Golden Trunk
       vineSpans.push({
-        ax: Math.cos(a1) * 23.2,
-        ay: 18.8 + (i % 3) * 1.1,
-        az: Math.sin(a1) * 23.2,
-        bx: Math.cos(a1 + 0.18) * rInner,
-        by: 20.6,
-        bz: Math.sin(a1 + 0.18) * rInner,
-        sag: 3.1,
+        ax: Math.cos(a1) * rOuter,
+        ay: 21.8 + (i % 2) * 0.8,
+        az: Math.sin(a1) * rOuter,
+        bx: 0,
+        by: 22.8,
+        bz: 0,
+        sag: 1.8,
         radius: 0.085,
       });
     }
@@ -3604,6 +3613,36 @@ export class GameEngine {
     const floorUnderCam = getFloorHeight(cx, cz) + 0.92;
     if (cy < floorUnderCam) cy = floorUnderCam;
     outPos.set(cx, cy, cz);
+
+    // Full 3D raycast from player head/chest to desired camera position against all solid world meshes
+    this.camHitSolid = false;
+    if (this.cameraSolidMeshes.length > 0) {
+      _camRayOrigin.set(this.playerPos.x, this.playerPos.y + 1.85, this.playerPos.z);
+      _camRayDir.subVectors(outPos, _camRayOrigin);
+      const rayLen = _camRayDir.length();
+      if (rayLen > 0.4) {
+        _camRayDir.divideScalar(rayLen);
+        this.camRaycaster.set(_camRayOrigin, _camRayDir);
+        this.camRaycaster.near = 0.2;
+        this.camRaycaster.far = rayLen + 0.25;
+        const hits = this.camRaycaster.intersectObjects(this.cameraSolidMeshes, true);
+        for (let hi = 0; hi < hits.length; hi++) {
+          const hit = hits[hi];
+          const mesh = hit.object as THREE.Mesh;
+          if (!mesh.visible) continue;
+          const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          if (mat && (mat as THREE.Material).transparent && !(mat as THREE.Material).depthWrite) continue;
+          const clampedDist = Math.max(1.2, hit.distance - 0.35);
+          if (clampedDist < rayLen) {
+            outPos.copy(_camRayOrigin).addScaledVector(_camRayDir, clampedDist);
+            const floorClamp = getFloorHeight(outPos.x, outPos.z) + 0.72;
+            if (outPos.y < floorClamp) outPos.y = floorClamp;
+            this.camHitSolid = true;
+            break;
+          }
+        }
+      }
+    }
   }
 
   private updateCamera(dt: number, rawDt: number): void {
@@ -3618,7 +3657,8 @@ export class GameEngine {
     this.camShakeAmp = THREE.MathUtils.damp(this.camShakeAmp, 0, 9.5, rawDt);
     this.camShakeZoom = THREE.MathUtils.damp(this.camShakeZoom, 0, 6.5, rawDt);
 
-    // Animate pooled glowing emerald ribbon trail nodes
+    // Animate pooled glowing emerald ribbon trail nodes (skip nodes within 1.8 units of camera lens)
+    const trailHideDistSq = 1.8 * 1.8;
     for (let ti = 0; ti < this.trailNodes.length; ti++) {
       const node = this.trailNodes[ti];
       if (node.life <= 0) {
@@ -3626,10 +3666,18 @@ export class GameEngine {
         _dummy.scale.setScalar(0.001);
       } else {
         node.life = Math.max(0, node.life - rawDt);
-        const s = (node.life / 0.58) * 1.15;
-        _dummy.position.set(node.x, node.y, node.z);
-        _dummy.rotation.set(0, this.elapsed * 3.0 + ti * 0.4, 0);
-        _dummy.scale.set(s, s * 1.35, s);
+        const dx = node.x - this.camera.position.x;
+        const dy = node.y - this.camera.position.y;
+        const dz = node.z - this.camera.position.z;
+        if (dx * dx + dy * dy + dz * dz < trailHideDistSq) {
+          _dummy.position.set(0, -999, 0);
+          _dummy.scale.setScalar(0.001);
+        } else {
+          const s = (node.life / 0.58) * 1.15;
+          _dummy.position.set(node.x, node.y, node.z);
+          _dummy.rotation.set(0, this.elapsed * 3.0 + ti * 0.4, 0);
+          _dummy.scale.set(s, s * 1.35, s);
+        }
       }
       _dummy.updateMatrix();
       this.trailMesh.setMatrixAt(ti, _dummy.matrix);
@@ -3671,7 +3719,7 @@ export class GameEngine {
       this.camCurrentPos.lerpVectors(this.swoopStartPos, _desiredCamPos, ease);
       this.camCurrentLook.lerpVectors(this.swoopStartLook, _camLookTarget, ease);
     } else {
-      const followLambda = this.matchState === 'playing' ? 11.5 : 2.8;
+      const followLambda = this.matchState === 'playing' ? (this.camHitSolid ? 32 : 11.5) : 2.8;
       this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _desiredCamPos.x, followLambda, rawDt);
       this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _desiredCamPos.y, followLambda, rawDt);
       this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _desiredCamPos.z, followLambda, rawDt);
@@ -3690,6 +3738,25 @@ export class GameEngine {
       this.camCurrentPos.z,
     );
     this.camera.lookAt(this.camCurrentLook);
+
+    // Hide any glowing gift shimmer beam / aura ring within 1.8 units of camera lens so white glow never blinds view
+    const lensHideDistSq = 1.8 * 1.8;
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    for (let gi = 0; gi < this.gifts.length; gi++) {
+      const g = this.gifts[gi];
+      if (!g.active) continue;
+      const dx = g.spawn.x - camX;
+      const dz = g.spawn.z - camZ;
+      const horizDistSq = dx * dx + dz * dz;
+      const beamY = THREE.MathUtils.clamp(camY, g.spawn.y + 0.18, g.spawn.y + 4.38) - camY;
+      const bodyY = g.spawn.y + 0.92 - camY;
+      const groundY = g.spawn.y + 0.05 - camY;
+      g.rig.shimmerBeam.visible = horizDistSq + beamY * beamY >= lensHideDistSq;
+      g.rig.orbitRing.visible = horizDistSq + bodyY * bodyY >= lensHideDistSq;
+      g.rig.groundRing.visible = horizDistSq + groundY * groundY >= lensHideDistSq;
+    }
 
     // Dynamic FOV choreography: +12° on Spirit Vine launch, +6° sprint, -3° inspect tension
     let targetFov = 58;
@@ -4105,6 +4172,7 @@ export class GameEngine {
     this.materials.dispose();
     this.textures.dispose();
     this.envRT?.dispose();
+    this.cameraSolidMeshes.length = 0;
     this.extraDisposables.forEach((fn) => fn());
     this.sound.dispose();
     this.composer?.dispose();
